@@ -5,4 +5,8 @@ data/
 .wrangler/
 .dev.vars
 *.log
+*.sql
+*.db
+*.db-wal
+*.db-shm
 .DS_Store
