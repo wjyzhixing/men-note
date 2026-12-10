@@ -109,17 +109,31 @@ npx wrangler d1 execute men-note-db --remote --command "UPDATE users SET passwor
 npx wrangler d1 execute men-note-db --remote --command "DELETE FROM users WHERE username_lower = '要删除的用户名';"
 ```
 
-### 8. 导出整个线上 D1 数据库为 SQL 文件 & 查看本地导出文件
+### 8. 导出整个线上 D1 数据库为 SQL 文件 & 每日自动备份
 ```bash
-# 导出完整备份（建议存到项目外，避免误提交到 Git）
-npx wrangler d1 export men-note-db --remote --output=../men-note-d1-backup.sql
+# 方式 A：本地一键导出（自动保存到仓库外 ../men-note-backups/，保留最近 30 天）
+pnpm run backup:d1
 
 # 快速查看导出 SQL 里的用户列表
-grep "INSERT INTO.*users" ../men-note-d1-backup.sql
+grep "INSERT INTO.*users" ../men-note-backups/men-note-d1-*.sql
 
-# 将 backup.sql 导入一个新的本地 SQLite 文件并用 sqlite3 查看
-rm -f /tmp/inspect.db && sqlite3 /tmp/inspect.db < ../men-note-d1-backup.sql
+# 将备份导入本地临时 SQLite 文件并用 sqlite3 查看
+rm -f /tmp/inspect.db && sqlite3 /tmp/inspect.db < ../men-note-backups/men-note-d1-YYYY-MM-DD.sql
 sqlite3 -header -column /tmp/inspect.db "SELECT id, username, nickname FROM users;"
+```
+
+#### 方式 B：启用 GitHub Actions 每天自动加密备份
+项目已内置定时工作流 `.github/workflows/backup-d1.yml`（每天北京时间 03:00 运行，自动保留 30 天）：
+1. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 新增两个 Secret：
+   - `CLOUDFLARE_API_TOKEN`：在 Cloudflare 控制台创建的具备 `Account -> D1: Read` 权限的 API Token；
+   - `BACKUP_PASSPHRASE`：自定义一段加密口令（因仓库公开，备份包会用 AES-256 加密后再存为 Artifact）。
+2. 需要恢复时，从 GitHub Actions 下载 `men-note-d1-YYYY-MM-DD.sql.gz.enc`，在本地解密即可：
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 \
+  -in men-note-d1-YYYY-MM-DD.sql.gz.enc \
+  -out men-note-d1-YYYY-MM-DD.sql.gz \
+  -pass pass:'你的BACKUP_PASSPHRASE'
+gunzip men-note-d1-YYYY-MM-DD.sql.gz
 ```
 
 ---

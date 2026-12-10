@@ -1,0 +1,58 @@
+name: Daily Cloudflare D1 Backup
+
+on:
+  schedule:
+    # 每天北京时间 03:00 (UTC 19:00) 自动备份
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ENC_KEY: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$CF_TOKEN" ]; then
+            echo "::notice::未配置 CLOUDFLARE_API_TOKEN Secret，跳过本次云端 D1 备份。配置后即可自动运行。"
+            echo "SKIP=true" >> "$GITHUB_ENV"
+          elif [ -z "$ENC_KEY" ]; then
+            echo "::notice::公开仓库需要配置 BACKUP_PASSPHRASE Secret 用于加密备份文件后再归档，本次先跳过。"
+            echo "SKIP=true" >> "$GITHUB_ENV"
+          else
+            echo "SKIP=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Setup Node.js
+        if: env.SKIP != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Export D1 & Encrypt with AES-256
+        if: env.SKIP != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          STAMP=$(date -u +"%Y-%m-%d")
+          npx -y wrangler@3 d1 export men-note-db --remote --output="men-note-d1-${STAMP}.sql"
+          gzip -9 "men-note-d1-${STAMP}.sql"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
+            -in "men-note-d1-${STAMP}.sql.gz" \
+            -out "men-note-d1-${STAMP}.sql.gz.enc" \
+            -pass env:BACKUP_PASSPHRASE
+          rm -f "men-note-d1-${STAMP}.sql.gz"
+          ls -lh "men-note-d1-${STAMP}.sql.gz.enc"
+
+      - name: Upload Encrypted Backup Artifact (30 days)
+        if: env.SKIP != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: men-note-d1-backup-${{ github.run_id }}
+          path: men-note-d1-*.sql.gz.enc
+          retention-days: 30
