@@ -1,0 +1,334 @@
+export type NoodleCategory =
+  | 'ramen'
+  | 'chinese'
+  | 'dry'
+  | 'pasta'
+  | 'udon'
+  | 'riceNoodle'
+  | 'instant'
+  | 'other';
+
+export type RevisitChoice = 'must' | 'maybe' | 'no';
+
+export type WeatherType = 'sunny' | 'cloudy' | 'rainy' | 'snowy' | 'night';
+
+export type CompanionType = 'solo' | 'partner' | 'friends' | 'family';
+
+export type StampId =
+  | 'soul-hit'
+  | 'solo-friendly'
+  | 'rainy-day'
+  | 'midnight'
+  | 'worth-queue'
+  | 'perfect-egg'
+  | 'light-fresh'
+  | 'ouch';
+
+export interface SubScores {
+  noodle: number;
+  soupOrSauce: number;
+  toppings: number;
+  vibe: number;
+}
+
+export interface NoodleEntry {
+  id: string;
+  noodleName: string;
+  shopName: string;
+  isHomemade: boolean;
+  category: NoodleCategory;
+  overallScore: number; // 0.5 ~ 5.0 (step 0.5)
+  subScores?: SubScores;
+  revisit: RevisitChoice;
+  stamp?: StampId;
+  tags: string[];
+  price?: number;
+  eatenAt: string; // YYYY-MM-DD
+  weather?: WeatherType;
+  companion?: CompanionType;
+  note: string;
+  photos: string[]; // compressed DataURLs or /api/uploads/:id URLs (1~4)
+  useFilmFilter: boolean;
+  isSample?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number;
+  dirty?: boolean;
+}
+
+export interface WishItem {
+  id: string;
+  shopName: string;
+  recommendedNoodle: string;
+  area?: string;
+  source?: string;
+  memo?: string;
+  visited: boolean;
+  linkedEntryId?: string;
+  isSample?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt?: number;
+  dirty?: boolean;
+}
+
+export interface CloudUser {
+  id: string;
+  username: string;
+  nickname: string;
+  createdAt: number;
+}
+
+export interface CloudSession {
+  token: string;
+  user: CloudUser;
+  storageBackend?: 'r2' | 'd1' | 'disk';
+  lastSyncAt: number;
+}
+
+export type SyncStatus = 'local-only' | 'syncing' | 'synced' | 'offline' | 'error';
+
+export interface AppSettings {
+  enableEasterEgg: boolean;
+  dismissedIosInstall: boolean;
+  lastBackupAt?: number;
+}
+
+export type PosterTemplateId = 'journal' | 'receipt' | 'polaroid';
+
+export interface PosterOptions {
+  template: PosterTemplateId;
+  showPrice: boolean;
+  showShop: boolean;
+  showWatermark: boolean;
+}
+
+export interface CategoryMeta {
+  id: NoodleCategory;
+  label: string;
+  shortLabel: string;
+  jpLabel: string;
+  isDry: boolean;
+  bg: string;
+  text: string;
+  border: string;
+  accent: string;
+}
+
+export const CATEGORIES: CategoryMeta[] = [
+  {
+    id: 'ramen',
+    label: '日式拉面',
+    shortLabel: '拉面',
+    jpLabel: 'ラーメン',
+    isDry: false,
+    bg: '#FDF0E9',
+    text: '#C65B32',
+    border: '#F5D2C1',
+    accent: '#E47D55',
+  },
+  {
+    id: 'chinese',
+    label: '中式汤面',
+    shortLabel: '汤面',
+    jpLabel: '中華麺',
+    isDry: false,
+    bg: '#FDF6E3',
+    text: '#B17D1E',
+    border: '#F2DFA8',
+    accent: '#E2AC44',
+  },
+  {
+    id: 'dry',
+    label: '拌面炒面',
+    shortLabel: '拌面',
+    jpLabel: 'まぜ麺',
+    isDry: true,
+    bg: '#F8EDE6',
+    text: '#9B563A',
+    border: '#E9CDBC',
+    accent: '#C47755',
+  },
+  {
+    id: 'pasta',
+    label: '意面',
+    shortLabel: '意面',
+    jpLabel: 'パスタ',
+    isDry: true,
+    bg: '#EEF4EE',
+    text: '#4E7552',
+    border: '#CFE1D0',
+    accent: '#7F9E82',
+  },
+  {
+    id: 'udon',
+    label: '乌冬荞麦',
+    shortLabel: '乌冬',
+    jpLabel: 'うどん',
+    isDry: false,
+    bg: '#F4F0E8',
+    text: '#7A644B',
+    border: '#E1D6C5',
+    accent: '#A98D6C',
+  },
+  {
+    id: 'riceNoodle',
+    label: '米线粉类',
+    shortLabel: '粉类',
+    jpLabel: '米粉麺',
+    isDry: false,
+    bg: '#FAEEF0',
+    text: '#B45664',
+    border: '#EFCFD4',
+    accent: '#D98892',
+  },
+  {
+    id: 'instant',
+    label: '深夜泡面',
+    shortLabel: '泡面',
+    jpLabel: '夜食麺',
+    isDry: false,
+    bg: '#F1EEF8',
+    text: '#6E5B94',
+    border: '#DAD1EC',
+    accent: '#917EB6',
+  },
+  {
+    id: 'other',
+    label: '其他面食',
+    shortLabel: '其他',
+    jpLabel: 'その他',
+    isDry: true,
+    bg: '#F4F1EC',
+    text: '#6F635B',
+    border: '#E0D7CE',
+    accent: '#9B8C81',
+  },
+];
+
+export const CATEGORY_MAP: Record<NoodleCategory, CategoryMeta> = Object.fromEntries(
+  CATEGORIES.map((c) => [c.id, c])
+) as Record<NoodleCategory, CategoryMeta>;
+
+export function getSubScoreLabels(category: NoodleCategory): {
+  noodle: string;
+  soupOrSauce: string;
+  toppings: string;
+  vibe: string;
+} {
+  const isDry = CATEGORY_MAP[category]?.isDry ?? false;
+  if (isDry) {
+    return {
+      noodle: '面条劲道',
+      soupOrSauce: '酱汁挂味',
+      toppings: '配料丰富',
+      vibe: '氛围回味',
+    };
+  }
+  return {
+    noodle: '面条口感',
+    soupOrSauce: '汤底灵魂',
+    toppings: '浇头配菜',
+    vibe: '氛围回味',
+  };
+}
+
+export interface StampMeta {
+  id: StampId;
+  label: string;
+  subLabel: string;
+  color: string;
+  rotate: number;
+}
+
+export const STAMPS: StampMeta[] = [
+  { id: 'soul-hit', label: '灵魂暴击', subLabel: 'SUPER YUM', color: '#D95D48', rotate: -7 },
+  { id: 'solo-friendly', label: '一人食友好', subLabel: 'SOLO GOOD', color: '#6E9172', rotate: 5 },
+  { id: 'rainy-day', label: '下雨天必吃', subLabel: 'RAINY WARM', color: '#6A8BA6', rotate: -5 },
+  { id: 'midnight', label: '深夜救赎', subLabel: 'MIDNIGHT', color: '#7D689E', rotate: 6 },
+  { id: 'worth-queue', label: '排队也值', subLabel: 'WORTH IT', color: '#D38B3A', rotate: -8 },
+  { id: 'perfect-egg', label: '溏心蛋满分', subLabel: 'BEST EGG', color: '#E07A48', rotate: 4 },
+  { id: 'light-fresh', label: '清爽无负担', subLabel: 'LIGHT', color: '#7FA185', rotate: -4 },
+  { id: 'ouch', label: '微踩雷', subLabel: 'NEXT TIME', color: '#B46A74', rotate: 7 },
+];
+
+export const STAMP_MAP: Record<StampId, StampMeta> = Object.fromEntries(
+  STAMPS.map((s) => [s.id, s])
+) as Record<StampId, StampMeta>;
+
+export const PRESET_TAGS: string[] = [
+  '面偏硬',
+  '软硬刚好',
+  '面偏软',
+  '汤浓挂嘴',
+  '清爽不腻',
+  '微辣过瘾',
+  '暴辣警告',
+  '麻香十足',
+  '溏心蛋绝了',
+  '叉烧厚实',
+  '分量刚好',
+  '性价比高',
+  '出片好看',
+  '排队超久',
+  '老板温柔',
+  '想再加面',
+];
+
+export const WEATHER_OPTIONS: { id: WeatherType; label: string }[] = [
+  { id: 'sunny', label: '晴天' },
+  { id: 'cloudy', label: '多云' },
+  { id: 'rainy', label: '下雨' },
+  { id: 'snowy', label: '微冷' },
+  { id: 'night', label: '夜晚' },
+];
+
+export const COMPANION_OPTIONS: { id: CompanionType; label: string }[] = [
+  { id: 'solo', label: '独自一人' },
+  { id: 'partner', label: '和TA' },
+  { id: 'friends', label: '和闺蜜' },
+  { id: 'family', label: '和家人' },
+];
+
+export const REVISIT_META: Record<
+  RevisitChoice,
+  { label: string; badgeBg: string; badgeText: string; border: string }
+> = {
+  must: {
+    label: '必二刷',
+    badgeBg: '#EEF4EE',
+    badgeText: '#4D7452',
+    border: '#CBE0CD',
+  },
+  maybe: {
+    label: '看心情',
+    badgeBg: '#FDF6E3',
+    badgeText: '#A87822',
+    border: '#EFE0B3',
+  },
+  no: {
+    label: '达咩',
+    badgeBg: '#FAEEF0',
+    badgeText: '#B45664',
+    border: '#EFCFD4',
+  },
+};
+
+export function getScoreComment(score: number): string {
+  if (score >= 5) return '神仙级别 · 梦中情面';
+  if (score >= 4.5) return '超满足 · 还会专门来吃';
+  if (score >= 4) return '很好吃 · 稳妥不踩雷';
+  if (score >= 3.5) return '还不错 · 路过可以吃';
+  if (score >= 3) return '普普通通 · 吃个饱腹';
+  if (score >= 2) return '略有遗憾 · 口味不太合';
+  return '达咩警告 · 下次换一家';
+}
+
+export const EASTER_EGG_MESSAGES: string[] = [
+  '记好啦！走出店门前记得摘下纸围裙哦',
+  '满足的一碗，适合沿着河堤慢慢散步消化一下',
+  '这碗面的香气已经乖乖收进你的手账本里啦',
+  '认真吃面的女孩子，今天也有被好好治愈到',
+  '纸围裙检查通过！下一碗想去哪家探店呢？',
+  '把这一口热气腾腾，偷偷存进今天的记忆胶囊',
+];

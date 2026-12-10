@@ -1,0 +1,277 @@
+@import "tailwindcss";
+
+:root {
+  --bg-paper: #FAF6F0;
+  --bg-desk: #EFE8DC;
+  --bg-card: #FFFDF9;
+  --bg-soft: #F5EFE5;
+  --border-warm: #EAE0D2;
+  --border-dashed: #DFD2C0;
+  --ink-primary: #3B2F2A;
+  --ink-secondary: #6B5B53;
+  --ink-muted: #8C7C72;
+  --accent-yolk: #E47D55;
+  --accent-yolk-soft: #FDF0E9;
+  --accent-tamago: #F2C166;
+  --accent-tamago-soft: #FDF6E3;
+  --accent-matcha: #7F9E82;
+  --accent-matcha-soft: #EEF4EE;
+  --accent-naruto: #D98892;
+  --accent-naruto-soft: #FAEEF0;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-paper);
+  color: var(--ink-primary);
+  font-family: 'Hiragino Maru Gothic ProN', 'PingFang SC', 'Hiragino Sans GB', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
+}
+
+@media (min-width: 520px) {
+  body {
+    background-color: var(--bg-desk);
+    background-image: radial-gradient(circle at 20% 15%, rgba(255, 253, 249, 0.7) 0%, transparent 45%),
+      radial-gradient(circle at 80% 85%, rgba(228, 125, 85, 0.08) 0%, transparent 45%);
+  }
+}
+
+.app-shell {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  background-color: var(--bg-paper);
+  overflow-x: clip;
+}
+
+@media (min-width: 520px) {
+  .app-shell {
+    min-height: 100dvh;
+    box-shadow: 0 0 0 1px rgba(140, 124, 114, 0.14), 0 24px 64px rgba(59, 47, 42, 0.12);
+  }
+}
+
+/* Subtle warm washi paper grain overlay */
+.paper-grain {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.font-serif-jp {
+  font-family: 'Hiragino Mincho ProN', 'Songti SC', 'STSong', Georgia, serif;
+}
+
+.font-hand {
+  font-family: 'Chalkboard SE', 'Avenir Next', 'Hiragino Maru Gothic ProN', 'PingFang SC', cursive;
+}
+
+.font-mono-receipt {
+  font-family: ui-monospace, 'SF Mono', 'Menlo', 'Courier New', monospace;
+}
+
+.safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.safe-bottom-nav {
+  padding-bottom: calc(88px + env(safe-area-inset-bottom));
+}
+
+.paper-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  box-shadow: 0 2px 10px rgba(59, 47, 42, 0.04), 0 1px 2px rgba(59, 47, 42, 0.03);
+}
+
+.paper-dashed {
+  border-top: 1.5px dashed var(--border-dashed);
+}
+
+.film-filter {
+  filter: contrast(1.03) saturate(1.07) sepia(0.11) brightness(1.03);
+}
+
+/* Washi masking tape accent */
+.washi-tape {
+  position: relative;
+  display: inline-block;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(242, 193, 102, 0.38),
+    rgba(242, 193, 102, 0.38) 6px,
+    rgba(255, 253, 249, 0.6) 6px,
+    rgba(255, 253, 249, 0.6) 12px
+  );
+  border-left: 2px dotted rgba(228, 125, 85, 0.28);
+  border-right: 2px dotted rgba(228, 125, 85, 0.28);
+  box-shadow: 0 1px 2px rgba(59, 47, 42, 0.06);
+}
+
+.washi-tape-pink {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(217, 136, 146, 0.34),
+    rgba(217, 136, 146, 0.34) 6px,
+    rgba(255, 253, 249, 0.65) 6px,
+    rgba(255, 253, 249, 0.65) 12px
+  );
+}
+
+.washi-tape-matcha {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(143, 174, 145, 0.34),
+    rgba(143, 174, 145, 0.34) 6px,
+    rgba(255, 253, 249, 0.65) 6px,
+    rgba(255, 253, 249, 0.65) 12px
+  );
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Animations */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bowlPop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.18) rotate(-4deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes stampDrop {
+  0% {
+    opacity: 0;
+    transform: scale(1.55) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-7deg);
+  }
+}
+
+@keyframes sheetUp {
+  from {
+    opacity: 0.4;
+    transform: translateY(36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toastDown {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes steamFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-bowl-pop {
+  animation: bowlPop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.animate-stamp-drop {
+  animation: stampDrop 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-sheet-up {
+  animation: sheetUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toast-down {
+  animation: toastDown 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-steam {
+  animation: steamFloat 2.8s ease-in-out infinite;
+}
+
+/* Custom warm range slider */
+input[type='range'].noodle-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].noodle-slider::-webkit-slider-runnable-track {
+  height: 7px;
+  border-radius: 999px;
+  background: #EFE6D8;
+}
+
+input[type='range'].noodle-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -7.5px;
+  border-radius: 999px;
+  background: #E47D55;
+  border: 3px solid #FFFDF9;
+  box-shadow: 0 2px 6px rgba(59, 47, 42, 0.22);
+}

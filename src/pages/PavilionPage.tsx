@@ -1,0 +1,763 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Award,
+  CheckCircle2,
+  Circle,
+  Cloud,
+  Download,
+  Heart,
+  MapPin,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Utensils,
+} from 'lucide-react';
+import {
+  CATEGORY_MAP,
+  type AppSettings,
+  type CloudSession,
+  type NoodleEntry,
+  type SyncStatus,
+  type WishItem,
+} from '../types/noodle';
+import { resolveApiUrl } from '../services/api';
+import { computeNoodleStats } from '../utils/stats';
+import { exportBackupToFile, parseBackupFile } from '../utils/backup';
+import {
+  BowlScoreIcon,
+  CategoryArtIcon,
+  PaperApronIcon,
+} from '../components/icons/NoodleIcons';
+
+type PavilionSubTab = 'wishes' | 'ranks' | 'stats';
+
+interface PavilionPageProps {
+  entries: NoodleEntry[];
+  wishes: WishItem[];
+  settings: AppSettings;
+  cloudSession: CloudSession | null;
+  syncStatus: SyncStatus;
+  pendingCount: number;
+  onSelectEntry: (entry: NoodleEntry) => void;
+  onAddWish: (item: Omit<WishItem, 'id' | 'visited' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  onToggleWish: (item: WishItem) => Promise<void>;
+  onDeleteWish: (id: string) => Promise<void>;
+  onConvertWishToEntry: (item: WishItem) => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onImportBackup: (data: { entries: NoodleEntry[]; wishes: WishItem[] }) => Promise<void>;
+  onOpenCloudModal: () => void;
+  onManualSync: () => Promise<void>;
+  onShowToast: (msg: string) => void;
+}
+
+export const PavilionPage: React.FC<PavilionPageProps> = ({
+  entries,
+  wishes,
+  settings,
+  cloudSession,
+  syncStatus,
+  pendingCount,
+  onSelectEntry,
+  onAddWish,
+  onToggleWish,
+  onDeleteWish,
+  onConvertWishToEntry,
+  onUpdateSettings,
+  onImportBackup,
+  onOpenCloudModal,
+  onManualSync,
+  onShowToast,
+}) => {
+  const [subTab, setSubTab] = useState<PavilionSubTab>('wishes');
+  const [showAddWish, setShowAddWish] = useState(false);
+  const [wishShop, setWishShop] = useState('');
+  const [wishNoodle, setWishNoodle] = useState('');
+  const [wishArea, setWishArea] = useState('');
+  const [wishSource, setWishSource] = useState('小红书种草');
+  const [wishMemo, setWishMemo] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const stats = useMemo(() => computeNoodleStats(entries), [entries]);
+  const pendingWishes = useMemo(() => wishes.filter((w) => !w.visited), [wishes]);
+  const doneWishes = useMemo(() => wishes.filter((w) => w.visited), [wishes]);
+
+  const handleCreateWish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wishShop.trim()) return;
+    await onAddWish({
+      shopName: wishShop.trim(),
+      recommendedNoodle: wishNoodle.trim() || '进店随缘点一碗',
+      area: wishArea.trim() || undefined,
+      source: wishSource.trim() || undefined,
+      memo: wishMemo.trim() || undefined,
+    });
+    setWishShop('');
+    setWishNoodle('');
+    setWishArea('');
+    setWishMemo('');
+    setShowAddWish(false);
+    onShowToast('已加入你的想吃小清单，找个晴天去拔草吧！');
+  };
+
+  const handleExport = async () => {
+    exportBackupToFile(entries, wishes);
+    await onUpdateSettings({ lastBackupAt: Date.now() });
+    onShowToast('手账备份文件已导出，建议存到 iCloud 文件里哦');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = await parseBackupFile(file);
+      await onImportBackup(parsed);
+      onShowToast(`已恢复 ${parsed.entries.length} 篇吃面手账和 ${parsed.wishes.length} 条想吃清单`);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '备份文件解析失败');
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  return (
+    <div className="safe-bottom-nav">
+      {/* Header */}
+      <header className="px-4 pt-3 pb-2 safe-top">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="font-serif-jp text-[21px] font-bold text-[#3B2F2A]">我的面食小馆</h1>
+            <p className="text-[11px] text-[#8C7C72] mt-0.5">
+              种草清单 · 私藏红黑榜 · 口味图鉴与备份
+            </p>
+          </div>
+          <div className="paper-card rounded-2xl px-3 py-1.5 text-center">
+            <div className="font-hand text-xl font-bold text-[#7F9E82] leading-none tabular-nums">
+              {stats.badges.filter((b) => b.unlocked).length}/{stats.badges.length}
+            </div>
+            <div className="text-[10px] text-[#8C7C72] mt-0.5">已解锁勋章</div>
+          </div>
+        </div>
+
+        {/* Sub-tab Segmented Control */}
+        <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-2xl bg-[#F2EAE0] p-1 border border-[#EAE0D2]">
+          {(
+            [
+              { id: 'wishes', label: `想吃清单 (${pendingWishes.length})` },
+              { id: 'ranks', label: '红黑榜' },
+              { id: 'stats', label: '图鉴与备份' },
+            ] as { id: PavilionSubTab; label: string }[]
+          ).map((tab) => {
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`rounded-xl py-2 text-xs font-bold transition-all ${
+                  active
+                    ? 'bg-[#FFFDF9] text-[#E47D55] shadow-xs'
+                    : 'text-[#8C7C72]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      <main className="px-4 mt-3 space-y-4">
+        {/* SUB-TAB 1: WISH LIST */}
+        {subTab === 'wishes' && (
+          <div className="space-y-3.5 animate-fade-up">
+            {/* Add Wish Button / Form */}
+            {!showAddWish ? (
+              <button
+                type="button"
+                onClick={() => setShowAddWish(true)}
+                className="w-full paper-card rounded-2xl px-4 py-3.5 flex items-center justify-between text-left border-dashed border-[#DFD2C0] active:scale-[0.985] transition-transform"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-full bg-[#FDF0E9] text-[#E47D55] flex items-center justify-center">
+                    <Plus size={18} />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-[#3B2F2A]">种草一家想去的面馆</div>
+                    <div className="text-[11px] text-[#8C7C72]">
+                      刷小红书或朋友安利时先顺手存下来
+                    </div>
+                  </div>
+                </div>
+              </button>
+            ) : (
+              <form
+                onSubmit={handleCreateWish}
+                className="paper-card rounded-[20px] p-4 space-y-3 animate-fade-up"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#3B2F2A]">添加想吃的面馆</h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddWish(false)}
+                    className="text-xs text-[#8C7C72]"
+                  >
+                    收起
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  required
+                  value={wishShop}
+                  onChange={(e) => setWishShop(e.target.value)}
+                  placeholder="面馆名字（必填）"
+                  className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2 text-[15.5px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                />
+                <input
+                  type="text"
+                  value={wishNoodle}
+                  onChange={(e) => setWishNoodle(e.target.value)}
+                  placeholder="想点的招牌面（例如：柚子盐拉面）"
+                  className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2 text-[15.5px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={wishArea}
+                    onChange={(e) => setWishArea(e.target.value)}
+                    placeholder="商圈/位置（选填）"
+                    className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                  />
+                  <input
+                    type="text"
+                    value={wishSource}
+                    onChange={(e) => setWishSource(e.target.value)}
+                    placeholder="种草来源"
+                    className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={wishMemo}
+                  onChange={(e) => setWishMemo(e.target.value)}
+                  placeholder="备注（如：几点去不用排队、必加配菜…）"
+                  className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55] resize-none"
+                />
+                <button
+                  type="submit"
+                  className="w-full rounded-xl bg-[#E47D55] py-2.5 text-sm font-bold text-[#FFFDF9] active:scale-[0.98] transition-transform"
+                >
+                  放进想吃清单
+                </button>
+              </form>
+            )}
+
+            {/* Pending Wishes */}
+            {pendingWishes.length === 0 ? (
+              <div className="paper-card rounded-[20px] p-6 text-center text-xs text-[#8C7C72]">
+                待拔草清单空空的，快把收藏夹里的面馆记进来吧～
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingWishes.map((item) => (
+                  <div key={item.id} className="paper-card rounded-[20px] p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onToggleWish(item)}
+                          aria-label="标记为已拔草"
+                          className="mt-0.5 text-[#A8988C] hover:text-[#7F9E82]"
+                        >
+                          <Circle size={19} />
+                        </button>
+                        <div className="min-w-0">
+                          <h4 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                            {item.shopName}
+                          </h4>
+                          <p className="text-xs text-[#E47D55] font-medium mt-0.5">
+                            想吃：{item.recommendedNoodle}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteWish(item.id)}
+                        aria-label="删除想吃项"
+                        className="p-1 text-[#B5A79D] hover:text-[#B45664]"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+
+                    {(item.area || item.source) && (
+                      <div className="flex items-center flex-wrap gap-2 pl-7 text-[11px] text-[#8C7C72]">
+                        {item.area && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin size={11} />
+                            {item.area}
+                          </span>
+                        )}
+                        {item.source && (
+                          <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5">
+                            {item.source}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {item.memo && (
+                      <p className="pl-7 text-xs leading-relaxed text-[#6B5B53]">{item.memo}</p>
+                    )}
+
+                    <div className="pl-7 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onConvertWishToEntry(item)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-3.5 py-1.5 text-xs font-bold text-[#C65B32] active:scale-95 transition-transform"
+                      >
+                        <Utensils size={12} />
+                        我吃到了！去打分 →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Visited Archive */}
+            {doneWishes.length > 0 && (
+              <div className="pt-2">
+                <h3 className="text-xs font-bold text-[#8C7C72] mb-2 px-1">
+                  已拔草 ({doneWishes.length})
+                </h3>
+                <div className="space-y-2">
+                  {doneWishes.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl bg-[#FFFDF9]/75 border border-[#EAE0D2] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onToggleWish(item)}
+                          aria-label="恢复为未拔草"
+                          className="text-[#7F9E82]"
+                        >
+                          <CheckCircle2 size={17} />
+                        </button>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#8C7C72] line-through truncate">
+                            {item.shopName}
+                          </div>
+                          <div className="text-[11px] text-[#A8988C] truncate">
+                            {item.recommendedNoodle}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteWish(item.id)}
+                        aria-label="删除"
+                        className="p-1 text-[#CBBBA9] hover:text-[#B45664]"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SUB-TAB 2: RED & BLACK RANKINGS */}
+        {subTab === 'ranks' && (
+          <div className="space-y-4 animate-fade-up">
+            {/* Red List */}
+            <section className="paper-card rounded-[22px] p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-[#FDF0E9] flex items-center justify-center text-[#E47D55]">
+                    <Heart size={16} fill="#E47D55" />
+                  </div>
+                  <div>
+                    <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                      私藏封神红榜
+                    </h2>
+                    <p className="text-[11px] text-[#8C7C72]">综合评分 ≥ 4.5 分的宝藏面馆</p>
+                  </div>
+                </div>
+              </div>
+
+              {stats.redList.length === 0 ? (
+                <p className="py-5 text-center text-xs text-[#8C7C72]">
+                  还没有 4.5 分以上的梦中情面，继续探索吧～
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {stats.redList.map((entry, idx) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => onSelectEntry(entry)}
+                      className="w-full rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-2.5 flex items-center gap-3 text-left active:scale-[0.985] transition-transform"
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                          idx === 0
+                            ? 'bg-[#E47D55] text-white'
+                            : idx === 1
+                              ? 'bg-[#F2C166] text-[#3B2F2A]'
+                              : 'bg-[#EAE0D2] text-[#6B5B53]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#F2EAE0] shrink-0">
+                        {entry.photos[0] ? (
+                          <img
+                            src={resolveApiUrl(entry.photos[0])}
+                            alt={entry.noodleName}
+                            className={`w-full h-full object-cover ${
+                              entry.useFilmFilter ? 'film-filter' : ''
+                            }`}
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <CategoryArtIcon category={entry.category} size={22} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-serif-jp text-sm font-bold text-[#3B2F2A] truncate">
+                          {entry.noodleName}
+                        </div>
+                        <div className="text-[11px] text-[#8C7C72] truncate mt-0.5">
+                          {entry.shopName} · {CATEGORY_MAP[entry.category].shortLabel}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0 pr-1">
+                        <BowlScoreIcon fill="full" size={16} />
+                        <span className="font-hand text-xl font-bold text-[#E47D55] tabular-nums">
+                          {entry.overallScore.toFixed(1)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Black List */}
+            <section className="paper-card rounded-[22px] p-4">
+              <div className="mb-3">
+                <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                  避雷小黑本
+                </h2>
+                <p className="text-[11px] text-[#8C7C72]">≤ 2.5 分的踩雷记录，下次不再走回头路</p>
+              </div>
+
+              {stats.blackList.length === 0 ? (
+                <div className="rounded-2xl bg-[#EEF4EE]/70 border border-[#CFE1D0] py-4 px-3 text-center text-xs text-[#4E7552]">
+                  太棒了！目前还没有踩过雷，每一碗都很开心 ✨
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {stats.blackList.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => onSelectEntry(entry)}
+                      className="w-full rounded-2xl bg-[#FAEEF0]/70 border border-[#EFCFD4] px-3 py-2.5 flex items-center justify-between gap-2 text-left"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#3B2F2A] truncate">
+                          {entry.noodleName}
+                        </div>
+                        <div className="text-[11px] text-[#8C7C72] truncate">{entry.shopName}</div>
+                      </div>
+                      <span className="font-hand text-lg font-bold text-[#B45664] shrink-0">
+                        {entry.overallScore.toFixed(1)} 分
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* SUB-TAB 3: STATS, BADGES & BACKUP */}
+        {subTab === 'stats' && (
+          <div className="space-y-4 animate-fade-up">
+            {/* Overview Metrics */}
+            <section className="paper-card rounded-[22px] p-4">
+              <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A] mb-3">
+                我的吃面报告
+              </h2>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl bg-[#FDF0E9]/80 border border-[#F5D2C1] p-3 flex flex-col justify-between min-h-[78px]">
+                  <div className="text-[11px] text-[#8C7C72]">累计吃面</div>
+                  <div className="font-hand text-3xl font-bold text-[#E47D55] leading-none mt-1 tabular-nums">
+                    {stats.totalCount} <span className="text-xs font-sans font-normal">碗</span>
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-[#FDF6E3]/80 border border-[#EFE0B3] p-3 flex flex-col justify-between min-h-[78px]">
+                  <div className="text-[11px] text-[#8C7C72]">平均喜爱度</div>
+                  <div className="font-hand text-3xl font-bold text-[#B17D1E] leading-none mt-1 tabular-nums">
+                    {stats.avgScore.toFixed(1)}{' '}
+                    <span className="text-xs font-sans font-normal">/ 5.0</span>
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-[#EEF4EE]/80 border border-[#CFE1D0] p-3 flex flex-col justify-between min-h-[78px]">
+                  <div className="text-[11px] text-[#8C7C72]">最爱品类</div>
+                  <div className="text-[16px] font-bold text-[#4E7552] leading-snug mt-1">
+                    {stats.favoriteCategory
+                      ? CATEGORY_MAP[stats.favoriteCategory].label
+                      : '等你来解锁'}
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-[#FAEEF0]/80 border border-[#EFCFD4] p-3 flex flex-col justify-between min-h-[78px]">
+                  <div className="text-[11px] text-[#8C7C72]">一人食占比</div>
+                  <div className="font-hand text-3xl font-bold text-[#B45664] leading-none mt-1 tabular-nums">
+                    {stats.soloPercent}%
+                  </div>
+                </div>
+              </div>
+              {stats.totalSpent > 0 && (
+                <div className="mt-2.5 rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 flex items-center justify-between text-xs text-[#6B5B53]">
+                  <span>已记录的面食开销</span>
+                  <span className="font-mono-receipt font-bold text-[#3B2F2A]">
+                    ¥ {stats.totalSpent.toFixed(0)}
+                  </span>
+                </div>
+              )}
+
+              {/* Category Distribution Bars */}
+              {stats.categoryCounts.length > 0 && (
+                <div className="mt-4 pt-3.5 paper-dashed space-y-2.5">
+                  <div className="text-xs font-bold text-[#6B5B53]">口味 DNA 分布</div>
+                  {stats.categoryCounts.map((item) => {
+                    const meta = CATEGORY_MAP[item.category];
+                    return (
+                      <div key={item.category} className="flex items-center gap-2.5 text-xs">
+                        <div className="w-20 shrink-0 inline-flex items-center gap-1.5 text-[#6B5B53]">
+                          <CategoryArtIcon category={item.category} size={16} />
+                          <span className="truncate">{meta.shortLabel}</span>
+                        </div>
+                        <div className="flex-1 h-2.5 rounded-full bg-[#F2EAE0] overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{
+                              width: `${Math.max(item.percent, 8)}%`,
+                              backgroundColor: meta.accent,
+                            }}
+                          />
+                        </div>
+                        <span className="w-12 text-right font-mono-receipt text-[11px] text-[#8C7C72]">
+                          {item.count} 碗
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Cute Collectible Badges */}
+            <section className="paper-card rounded-[22px] p-4">
+              <div className="flex items-center gap-1.5 mb-3">
+                <Award size={16} className="text-[#E47D55]" />
+                <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                  面食成就印章墙
+                </h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {stats.badges.map((badge) => (
+                  <div
+                    key={badge.id}
+                    className={`rounded-2xl p-3 border transition-all ${
+                      badge.unlocked
+                        ? 'bg-[#FFFDF9] border-[#EAE0D2]'
+                        : 'bg-[#FAF6F0]/70 border-dashed border-[#DFD2C0] opacity-65'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="inline-flex items-center gap-1 text-xs font-bold"
+                        style={{ color: badge.unlocked ? badge.color : '#8C7C72' }}
+                      >
+                        <Sparkles size={12} />
+                        {badge.title}
+                      </span>
+                      <span className="text-[10px] font-mono-receipt text-[#8C7C72]">
+                        {badge.progressText}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#8C7C72]">{badge.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Cloud Sync Card */}
+            <section className="paper-card rounded-[22px] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Cloud size={16} className="text-[#E47D55]" />
+                  <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                    云端同步
+                  </h2>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                    cloudSession
+                      ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                      : 'bg-[#FAF6F0] text-[#8C7C72] border-[#EAE0D2]'
+                  }`}
+                >
+                  {cloudSession
+                    ? syncStatus === 'syncing'
+                      ? '同步中…'
+                      : pendingCount > 0
+                        ? `待上传 ${pendingCount} 条`
+                        : '已同步上云'
+                    : '未登录'}
+                </span>
+              </div>
+
+              {cloudSession ? (
+                <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#3B2F2A] truncate">
+                      {cloudSession.user.nickname}（@{cloudSession.user.username}）
+                    </div>
+                    <div className="text-[11px] text-[#8C7C72] mt-0.5">
+                      {cloudSession.lastSyncAt > 0
+                        ? `上次同步：${new Date(cloudSession.lastSyncAt).toLocaleTimeString('zh-CN')}`
+                        : '换手机登录同一账号即可找回全部面账'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onManualSync}
+                      disabled={syncStatus === 'syncing'}
+                      className="rounded-xl bg-[#FDF0E9] border border-[#F4C8B3] p-2 text-[#E47D55] active:scale-95"
+                      aria-label="立即同步"
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={syncStatus === 'syncing' ? 'animate-spin' : ''}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenCloudModal}
+                      className="rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-1.5 text-xs font-semibold text-[#6B5B53]"
+                    >
+                      管理
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenCloudModal}
+                  className="w-full rounded-2xl bg-[#FDF0E9] border border-[#F4C8B3] px-3.5 py-3 flex items-center justify-between text-left active:scale-[0.985] transition-transform"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[#C65B32]">
+                      登录 / 注册账号，开启换机不丢数据
+                    </div>
+                    <div className="text-[11px] text-[#8C7C72] mt-0.5">
+                      本地记录与照片自动同步至云端，换机一键找回
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-[#E47D55] shrink-0">去开启 →</span>
+                </button>
+              )}
+            </section>
+
+            {/* Settings & Local Backup */}
+            <section className="paper-card rounded-[22px] p-4 space-y-3.5">
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck size={16} className="text-[#7F9E82]" />
+                <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                  手账设置与隐私备份
+                </h2>
+              </div>
+
+              {/* Paper Apron Easter Egg Toggle */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3">
+                <div className="flex items-center gap-2.5">
+                  <PaperApronIcon size={24} />
+                  <div>
+                    <div className="text-xs font-bold text-[#3B2F2A]">纸围裙温柔彩蛋</div>
+                    <div className="text-[11px] text-[#8C7C72]">保存记录后弹出《花束》风小提醒</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.enableEasterEgg}
+                  onClick={() => onUpdateSettings({ enableEasterEgg: !settings.enableEasterEgg })}
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                    settings.enableEasterEgg ? 'bg-[#E47D55]' : 'bg-[#D9CEC0]'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                      settings.enableEasterEgg ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Export & Import */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExport}
+                  className="rounded-xl bg-[#FDF0E9] border border-[#F4C8B3] py-2.5 px-3 text-xs font-bold text-[#C65B32] inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                >
+                  <Download size={14} />
+                  导出 JSON 备份
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] py-2.5 px-3 text-xs font-bold text-[#6B5B53] inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                >
+                  <Upload size={14} />
+                  恢复备份文件
+                </button>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </div>
+
+              {settings.lastBackupAt && (
+                <p className="text-[11px] text-[#8C7C72]">
+                  上次导出备份：{new Date(settings.lastBackupAt).toLocaleString('zh-CN')}
+                </p>
+              )}
+
+              <p className="text-[11px] leading-relaxed text-[#8C7C72] pt-1 border-t border-dashed border-[#DFD2C0]">
+                采用本地优先（IndexedDB）+ 可选 Cloudflare 云端双向同步架构：断网照常记录，登录账号即可跨设备找回，同时随时支持本地 JSON 导出留档。
+              </p>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};
