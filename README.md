@@ -42,35 +42,35 @@
 
 ---
 
-## 📸 界面一览（iPhone 390×844 实机视口）
+## 📸 界面一览（v3.0 · iPhone 390×844 实机视口）
 
 <table>
   <tr>
     <td align="center" width="33%">
       <img src="docs/screenshots/01-home.png" alt="日系暖纸手账首页" width="240" /><br/>
-      <sub><b>面账首页</b> · 暖纸纹理 / 和纸胶带 / 胶片滤镜</sub>
+      <sub><b>面账首页</b> · 站酷快乐体 / AI 荐面入口 / 5 栏对称底导</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/02-detail.png" alt="博客风详情与雷达图" width="240" /><br/>
-      <sub><b>手账详情</b> · 0.5 步进面碗评分与四维风味图谱</sub>
+      <img src="docs/screenshots/02-nearby.png" alt="附近找面雷达" width="240" /><br/>
+      <sub><b>附近找面雷达</b> · 腾讯搜店 + 高德评分人均与实拍图</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/03-poster-journal.png" alt="花束手账风海报" width="240" /><br/>
-      <sub><b>打卡海报 · 花束手账风</b>（3:4 小红书比例）</sub>
+      <img src="docs/screenshots/03-place-detail.png" alt="门店探店档案" width="240" /><br/>
+      <sub><b>门店探店档案</b> · 双平台口碑对照 + 一键直达点评/小红书</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/screenshots/04-poster-receipt.png" alt="日式面馆小票风海报" width="240" /><br/>
-      <sub><b>打卡海报 · 日式面馆小票风</b>（锯齿边 + 矢量半星）</sub>
+      <img src="docs/screenshots/04-ai-sommelier.png" alt="AI 选面小助手" width="240" /><br/>
+      <sub><b>AI 选面小助手</b> · DeepSeek Workflow + Tools 真实荐店</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/05-pavilion-stats.png" alt="小馆报告与勋章墙" width="240" /><br/>
-      <sub><b>我的面食小馆</b> · 口味 DNA 分布与成就印章墙</sub>
+      <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="240" /><br/>
+      <sub><b>打卡海报工坊</b> · 花束手账 3:4 2x 高清 Canvas 海报</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/06-cloud-sync.png" alt="离线优先云端同步" width="240" /><br/>
-      <sub><b>云端双向同步</b> · 断网秒记，换手机登录一键找回</sub>
+      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆" width="240" /><br/>
+      <sub><b>我的面食小馆</b> · 口味 DNA 分布与 8 枚手绘成就印章</sub>
     </td>
   </tr>
 </table>
