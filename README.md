@@ -42,35 +42,43 @@
 
 ---
 
-## 📸 界面一览（v3.0 · iPhone 390×844 实机视口）
+## 📸 界面一览（v3.2 · iPhone 390×844 实机视口）
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/01-home.png" alt="日系暖纸手账首页" width="240" /><br/>
-      <sub><b>面账首页</b> · 站酷快乐体 / AI 荐面入口 / 5 栏对称底导</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/01-home.png" alt="日系暖纸手账首页" width="195" /><br/>
+      <sub><b>面账首页</b> · 站酷快乐体 / AI 入口 / 5 栏底导</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/02-nearby.png" alt="附近找面雷达" width="240" /><br/>
-      <sub><b>附近找面雷达</b> · 腾讯搜店 + 高德评分人均与实拍图</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/02-nearby.png" alt="附近找面列表模式" width="195" /><br/>
+      <sub><b>附近找面列表</b> · 列表/地图切换 + 高德口碑实拍</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/03-place-detail.png" alt="门店探店档案" width="240" /><br/>
-      <sub><b>门店探店档案</b> · 双平台口碑对照 + 一键直达点评/小红书</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/07-nearby-map.png" alt="附近地图找店（v3.2）" width="195" /><br/>
+      <sub><b>附近地图找店 (v3.2)</b> · 马卡龙底图 + 面碗气泡标点</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/08-place-route.png" alt="站内多模式路线规划（v3.2）" width="195" /><br/>
+      <sub><b>站内路线规划 (v3.2)</b> · 4 模式轨迹折线 + 逐段指引</sub>
     </td>
   </tr>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/04-ai-sommelier.png" alt="AI 选面小助手" width="240" /><br/>
-      <sub><b>AI 选面小助手</b> · DeepSeek Workflow + Tools 真实荐店</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/03-place-detail.png" alt="门店探店档案" width="195" /><br/>
+      <sub><b>门店探店档案</b> · 双平台口碑对照 + 直达点评/小红书</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="240" /><br/>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/04-ai-sommelier.png" alt="AI 选面小助手（v3.1 实时天气）" width="195" /><br/>
+      <sub><b>AI 选面小助手 (v3.1)</b> · 实时天气胶囊 + 真店推荐</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="195" /><br/>
       <sub><b>打卡海报工坊</b> · 花束手账 3:4 2x 高清 Canvas 海报</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆" width="240" /><br/>
-      <sub><b>我的面食小馆</b> · 口味 DNA 分布与 8 枚手绘成就印章</sub>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆" width="195" /><br/>
+      <sub><b>我的面食小馆</b> · 口味 DNA 分布与 8 枚手绘印章</sub>
     </td>
   </tr>
 </table>

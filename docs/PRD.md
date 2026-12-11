@@ -165,6 +165,19 @@ flowchart LR
    - 高德 Web 端安全密钥 `AMAP_JS_SECURITY_CODE` 仅存于 Cloudflare Worker Secret / 容器环境变量，前端启动高德 SDK 前配置 `window._AMapSecurityConfig = { serviceHost: origin + '/_AMapService' }`，由同源服务端 `/_AMapService/*` 安全补全 `jscode` 转发至高德官方域名，并加入 Workbox `navigateFallbackDenylist` 防止 PWA Service Worker 拦截。
    - 同一路线在前端内存缓存 10 分钟、Worker 边缘缓存 5 分钟，避免反复切换出行方式浪费额度。
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="screenshots/07-nearby-map.png" alt="附近地图找店模式" width="235" /><br/>
+      <sub><b>附近地图找店</b> · 马卡龙底图 + 面碗气泡标点 + 底部迷你门店卡</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="screenshots/08-place-route.png" alt="门店站内多模式路线规划" width="235" /><br/>
+      <sub><b>站内怎么过去</b> · 4 模式切换 + 步行虚线轨迹 + 逐段中文指引</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 4. 视觉与交互设计规范
