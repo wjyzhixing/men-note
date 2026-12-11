@@ -22,6 +22,8 @@
   &nbsp;·&nbsp;
   <a href="docs/PRD.md">📄 产品文档 (PRD)</a>
   &nbsp;·&nbsp;
+  <a href="docs/AI_RECOMMEND_DESIGN.md">✨ AI 选面设计文档 (v3.0)</a>
+  &nbsp;·&nbsp;
   <a href="DEPLOY_CHINA.md">🇨🇳 国内直连部署</a>
   &nbsp;·&nbsp;
   <a href="DEPLOY_CLOUDFLARE.md">☁️ Cloudflare 部署</a>
@@ -72,6 +74,7 @@
 
 | 模块 | 亮点细节 |
 | :--- | :--- |
+| **AI 选面小助手（v3.0 · Workflow + Tools）** | 说出当下心情、预算、人数或忌口，4 阶段确定性工作流实时 SSE 推送进度：先给温柔共情与面食建议，再并发调用 **手账口味 DNA（防重复 + 自动剔除避雷黑名单 + 关联想吃清单）+ 腾讯搜店 + 高德评分/营业状态 + 面友口碑**，零幻觉精选 3~5 家附近真店卡片（DeepSeek 主模型 + Cloudflare Workers AI + 规则引擎三重兜底） |
 | **附近面馆雷达（v2.1 · 腾讯 + 高德双源融合）** | 接入腾讯位置服务（GPS 定位与 WGS-84→GCJ-02 本地零配额纠偏 / IP 兜底 / 商圈切换）并并行融合高德 Web 服务，直接展示 **高德评分、人均消费、营业时间与门店实拍图**；支持 **一键复制店名 / 地址 / 复制约饭** 与地图导航 |
 | **多平台口碑与全网评价直达（v2.1）** | 门店详情页并排对照 **高德地图口碑** 与 **麺と私匿名面友评分**（含回头率、四维均分与高频标签），并提供一键直达 **大众点评 / 小红书 / 美团 / 高德** 查看全网真实文字评价与晒图 |
 | **日系文艺手账体验** | 暖白纸感背景（`#FAF6F0`）+ 溏心蛋暖橘（`#E47D55`）配色、定制手绘 SVG 图标、和纸胶带、暖胶片轻滤镜、**手账流 / 拍立得墙**双视图切换 |
@@ -218,6 +221,7 @@ docker compose up -d --build
 - **Cloudflare 边缘部署**：见 [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)（Workers + D1 + R2 一体化部署）
 - **数据库查询、重置密码与备份迁移**：见 [docs/DB_OPS.md](docs/DB_OPS.md)
 - **完整产品需求文档**：见 [docs/PRD.md](docs/PRD.md)
+- **v3.0 AI 选面推荐设计文档（Workflow + Tools）**：见 [docs/AI_RECOMMEND_DESIGN.md](docs/AI_RECOMMEND_DESIGN.md)
 
 ---
 

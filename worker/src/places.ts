@@ -435,7 +435,7 @@ export interface ExternalAmapInfo {
   photos: string[];
 }
 
-interface AmapV5Poi {
+export interface AmapV5Poi {
   id: string;
   name: string;
   location?: string; // "lng,lat"

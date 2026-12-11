@@ -1,9 +1,17 @@
+export interface WorkersAiBinding {
+  run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+}
+
 export interface WorkerBindings {
   DB: D1Database;
   PHOTOS_BUCKET?: R2Bucket;
   ASSETS?: Fetcher;
+  AI?: WorkersAiBinding;
   TENCENT_LBS_KEY?: string;
   AMAP_WEB_KEY?: string;
+  AI_BASE_URL?: string;
+  AI_API_KEY?: string;
+  AI_MODEL?: string;
 }
 
 export interface AuthUser {

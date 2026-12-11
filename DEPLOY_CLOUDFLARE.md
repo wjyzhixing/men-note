@@ -47,12 +47,15 @@ npx wrangler r2 bucket create men-note-photos
 ```
 > **零绑卡提示**：如果账号暂未开通 R2，只需把 `wrangler.toml` 里 `[[r2_buckets]]` 那三行注释掉，后端会自动无缝切换为把压缩后的照片（每张 ~150KB）存入 D1 `media_blobs` 表，前端和 API 完全不用改代码！
 
-### 4. 配置定位与评分密钥（用于「附近面馆」搜索与高德口碑人均聚合）
+### 4. 配置定位、口碑与 AI 选面密钥
 ```bash
 npx wrangler secret put TENCENT_LBS_KEY
 npx wrangler secret put AMAP_WEB_KEY   # 可选：高德 Web服务 Key，开启高德评分/人均/营业时间/门店实拍图
+npx wrangler secret put AI_BASE_URL    # 可选：OpenAI 兼容接口地址（如 DeepSeek）
+npx wrangler secret put AI_API_KEY     # 可选：大模型 API Key
+npx wrangler secret put AI_MODEL       # 可选：模型名称（未配置主模型时自动降级为 Cloudflare Workers AI）
 ```
-> 密钥均以 Cloudflare Worker Secret 方式加密存储，**切勿写入 `wrangler.toml` 或提交到 Git 仓库**。本地联调时可写入已 gitignore 的 `.dev.vars` 文件（`TENCENT_LBS_KEY=...` / `AMAP_WEB_KEY=...`）。
+> 密钥均以 Cloudflare Worker Secret 方式加密存储，**切勿写入 `wrangler.toml` 或提交到 Git 仓库**。本地联调时可写入已 gitignore 的 `.dev.vars` 文件；`wrangler.toml` 已绑定 `[ai]`，即使不配外部模型密钥也能自动使用 Cloudflare Workers AI 免费每日额度兜底。
 
 ### 5. 构建并一键发布前后端
 ```bash

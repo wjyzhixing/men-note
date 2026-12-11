@@ -5,6 +5,7 @@ import {
   type CloudSession,
   type NearbyPlace,
   type NoodleEntry,
+  type ResolvedLocation,
   type SyncStatus,
   type WishItem,
 } from './types/noodle';
@@ -36,6 +37,8 @@ import { EntryFormSheet, type EntryFormPrefill } from './components/EntryFormShe
 import { EntryDetailView } from './components/EntryDetailView';
 import { PosterStudioModal } from './components/PosterStudioModal';
 import { CloudAccountModal } from './components/CloudAccountModal';
+import { AiNoodleSheet } from './components/AiNoodleSheet';
+import { PlaceDetailSheet } from './components/PlaceDetailSheet';
 import { JournalHome } from './pages/JournalHome';
 import { NearbyPage } from './pages/NearbyPage';
 import { PavilionPage } from './pages/PavilionPage';
@@ -67,6 +70,9 @@ export const App: React.FC = () => {
   const [formPrefill, setFormPrefill] = useState<EntryFormPrefill | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<NoodleEntry | null>(null);
   const [posterEntry, setPosterEntry] = useState<NoodleEntry | null>(null);
+  const [aiSheetOpen, setAiSheetOpen] = useState(false);
+  const [aiInitialLocation, setAiInitialLocation] = useState<ResolvedLocation | null>(null);
+  const [aiDetailPlace, setAiDetailPlace] = useState<NearbyPlace | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const syncTimerRef = useRef<number | null>(null);
@@ -453,6 +459,9 @@ export const App: React.FC = () => {
           onSelectEntry={(entry) => setSelectedEntry(entry)}
           onOpenNewEntry={handleOpenNewEntry}
           onOpenCloudModal={() => setCloudModalOpen(true)}
+          onOpenAiAssistant={() => {
+            setAiSheetOpen(true);
+          }}
           onClearSamples={handleClearSamples}
           onLoadSamples={handleLoadSamples}
         />
@@ -464,6 +473,10 @@ export const App: React.FC = () => {
           onRatePlace={handleRateNearbyPlace}
           onAddWishFromPlace={handleAddWishFromPlace}
           onSelectLocalEntry={(entry) => setSelectedEntry(entry)}
+          onOpenAiAssistant={(loc) => {
+            if (loc) setAiInitialLocation(loc);
+            setAiSheetOpen(true);
+          }}
           onShowToast={showToast}
         />
       ) : (
@@ -529,6 +542,39 @@ export const App: React.FC = () => {
         onAuthSuccess={handleAuthSuccess}
         onManualSync={() => triggerSync({ forceFull: true })}
         onLogout={handleLogout}
+      />
+
+      <AiNoodleSheet
+        open={aiSheetOpen}
+        token={cloudSession?.token}
+        initialLocation={aiInitialLocation}
+        entries={entries}
+        wishes={wishes}
+        onClose={() => setAiSheetOpen(false)}
+        onSelectPlace={(place) => setAiDetailPlace(place)}
+        onRatePlace={handleRateNearbyPlace}
+        onAddWishFromPlace={handleAddWishFromPlace}
+        onShowToast={showToast}
+      />
+
+      <PlaceDetailSheet
+        place={aiDetailPlace}
+        token={cloudSession?.token}
+        localEntries={entries}
+        wishes={wishes}
+        onClose={() => setAiDetailPlace(null)}
+        onRatePlace={(place) => {
+          setAiDetailPlace(null);
+          setAiSheetOpen(false);
+          handleRateNearbyPlace(place);
+        }}
+        onAddWishFromPlace={handleAddWishFromPlace}
+        onSelectLocalEntry={(entry) => {
+          setAiDetailPlace(null);
+          setAiSheetOpen(false);
+          setSelectedEntry(entry);
+        }}
+        onShowToast={showToast}
       />
     </div>
   );

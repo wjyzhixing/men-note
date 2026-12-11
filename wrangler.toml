@@ -22,6 +22,10 @@ database_name = "men-note-db"
 database_id = "d0cf083a-a0c8-4bd9-8656-5769cfa23da5"
 migrations_dir = "worker/migrations"
 
+# Cloudflare Workers AI binding (free 10,000 Neurons/day, serves as automatic LLM fallback)
+[ai]
+binding = "AI"
+
 # Optional R2 bucket: uncomment after enabling R2 in Cloudflare Dashboard and running
 # `npx wrangler r2 bucket create men-note-photos`. Without R2, photos are automatically
 # stored in D1 `media_blobs` and served via the exact same `/api/uploads/:id` route.

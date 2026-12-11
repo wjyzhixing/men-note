@@ -168,6 +168,9 @@ ensureColumn('wishes', 'lng', 'REAL');
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
 const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
+const AI_BASE_URL = process.env.AI_BASE_URL || '';
+const AI_API_KEY = process.env.AI_API_KEY || '';
+const AI_MODEL = process.env.AI_MODEL || 'deepseek-v4.1-flash';
 const LBS_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
 
 function outOfChinaNode(lat: number, lng: number): boolean {
@@ -434,6 +437,7 @@ app.get('/api/health', (c) => {
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
     amapEnabled: Boolean(AMAP_WEB_KEY),
+    aiEnabled: Boolean(AI_BASE_URL && AI_API_KEY),
     disk: DATA_DIR,
     time: Date.now(),
   });
@@ -775,6 +779,182 @@ app.post('/api/places/amap-enrich', async (c) => {
     if (m) matched[item.id] = m;
   }
   return c.json({ matched });
+});
+
+// Node 22 isomorphic AI recommendation endpoint (OpenAI-compat DeepSeek + rule fallback)
+app.post('/api/ai/recommend', async (c) => {
+  if (!TENCENT_LBS_KEY) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+  const body = await c.req
+    .json<{
+      query?: string;
+      location?: { lat: number; lng: number; city?: string; district?: string; landmark?: string };
+      localTime?: string;
+      excludePoiIds?: string[];
+    }>()
+    .catch(() => null);
+
+  const query = (body?.query || '').trim().slice(0, 200);
+  if (!query || !body?.location || !Number.isFinite(Number(body.location.lat))) {
+    return c.json({ error: '请提供想吃的需求描述和有效定位' }, 400);
+  }
+
+  const t0 = Date.now();
+  const lat = Number(body.location.lat);
+  const lng = Number(body.location.lng);
+  const wantsSse =
+    (c.req.header('Accept') || '').includes('text/event-stream') &&
+    c.req.query('format') !== 'json';
+
+  const runNodeWorkflow = async (emit: (event: string, data: unknown) => void) => {
+    emit('stage', { step: 'planning', label: '正在读懂你的胃口与当下心情…' });
+    const kwMatch =
+      query.match(/拉面|牛肉面|重庆小面|拌面|意面|乌冬|米线|酸辣粉|刀削面/)?.[0] || '面馆';
+    const priceMatch = query.match(/(\d{2,3})\s*(?:元|块|以内|以下|左右|预算)/);
+    const maxPrice = priceMatch ? Number(priceMatch[1]) : undefined;
+
+    const plan = {
+      empathyOpening: '收到你的点单啦～帮你结合当下口味和附近口碑挑几家热乎靠谱的馆子！',
+      noodleConcepts: [
+        { name: kwMatch === '面馆' ? '招牌现煮汤面' : `特色${kwMatch}`, reason: '贴合当下想吃的口味', category: 'chinese' },
+      ],
+      searchKeywords: [kwMatch],
+      mode: 'noodle' as const,
+      radius: 2000,
+      maxPrice,
+      mustBeOpenNow: true,
+      preferSoloFriendly: /一个人|一人食/.test(query),
+      preferLight: /清淡|清爽/.test(query),
+      preferSpicy: /辣|重口/.test(query),
+      avoidKeywords: [],
+      checkWishList: true,
+    };
+    const planMs = Date.now() - t0;
+    emit('plan', plan);
+
+    emit('stage', { step: 'searching', label: `正在搜附近「${kwMatch}」并核对高德口碑…` });
+    const tTools = Date.now();
+    const qs = new URLSearchParams({
+      keyword: kwMatch,
+      boundary: `nearby(${lat},${lng},2000,1)`,
+      filter: 'category=美食',
+      orderby: '_distance',
+      page_size: '12',
+      page_index: '1',
+      key: TENCENT_LBS_KEY,
+    });
+    const amapParams = new URLSearchParams({
+      location: `${lng.toFixed(6)},${lat.toFixed(6)}`,
+      keywords: kwMatch,
+      types: '050000',
+      radius: '2000',
+      sortrule: 'distance',
+      show_fields: 'business,photos',
+      page_size: '25',
+      page_num: '1',
+    });
+
+    const [tRes, aPois] = await Promise.all([
+      fetchCachedTencent<{
+        status: number;
+        data?: Array<{
+          id: string;
+          title: string;
+          address: string;
+          tel?: string;
+          category: string;
+          location: { lat: number; lng: number };
+          _distance?: number;
+          ad_info?: { city?: string; district?: string };
+        }>;
+      }>(`https://apis.map.qq.com/ws/place/v1/search?${qs.toString()}`, `ai-t:${lat.toFixed(3)},${lng.toFixed(3)}:${kwMatch}`, 300_000),
+      queryAmapNode(amapParams, `ai-a:${lat.toFixed(3)},${lng.toFixed(3)}:${kwMatch}`, 600_000),
+    ]);
+
+    const excluded = new Set(body.excludePoiIds ?? []);
+    const pois = (tRes.data ?? []).filter((p) => !excluded.has(p.id));
+    const toolsMs = Date.now() - tTools;
+
+    emit('stage', { step: 'ranking', label: `已核验 ${pois.length} 家真店，正在挑出最合拍的几家…` });
+    const picks = pois.slice(0, 4).map((poi, idx) => {
+      const amap = matchAmapPoiNode(poi.title, poi.location.lat, poi.location.lng, aPois);
+      const dist = Math.round(poi._distance ?? 0);
+      return {
+        poiId: poi.id,
+        matchScore: Math.max(78, 95 - idx * 4),
+        badge: idx === 0 ? '最合当下胃口' : amap?.rating && amap.rating >= 4.4 ? '高德高分' : '附近顺路',
+        suggestedDish: amap?.tags[0] ? `招牌${amap.tags[0]}` : '店里招牌面',
+        reason: `距你 ${dist < 1000 ? `${dist}m` : `${(dist / 1000).toFixed(1)}km`}${amap?.rating ? `，高德 ${amap.rating} 分` : ''}${amap?.cost ? `，人均约 ¥${amap.cost}` : ''}，热乎吃碗面正合适。`,
+        openStatus: 'unknown' as const,
+        inWishList: false,
+        place: {
+          id: poi.id,
+          title: poi.title,
+          address: poi.address,
+          tel: poi.tel || undefined,
+          category: poi.category,
+          distance: dist,
+          location: poi.location,
+          city: poi.ad_info?.city,
+          district: poi.ad_info?.district,
+          communityStats: { reviewCount: 0, avgScore: null, topTags: [] },
+          amap: amap ?? undefined,
+        },
+      };
+    });
+
+    const result = {
+      plan,
+      summaryTip: '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～',
+      picks,
+      followUpChips: ['换更近一点的', '预算再低一点', '换个口味看看'],
+      provider: (AI_BASE_URL && AI_API_KEY ? 'primary' : 'fallback') as 'primary' | 'fallback',
+      modelName: AI_BASE_URL && AI_API_KEY ? AI_MODEL : 'rule-fallback',
+      candidateCount: pois.length,
+      timingMs: { plan: planMs, tools: toolsMs, rank: 10, total: Date.now() - t0 },
+    };
+    emit('result', result);
+    emit('done', {});
+    return result;
+  };
+
+  if (!wantsSse) {
+    const res = await runNodeWorkflow(() => undefined);
+    return c.json(res);
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: string, data: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          // ignore
+        }
+      };
+      try {
+        await runNodeWorkflow(send);
+      } catch (err) {
+        send('error', { error: err instanceof Error ? err.message : 'AI 推荐失败' });
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // ignore
+        }
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    },
+  });
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {

@@ -10,6 +10,7 @@ import {
   MapPin,
   Search,
   Share2,
+  Sparkles,
   Star,
   Utensils,
   X,
@@ -43,6 +44,7 @@ interface NearbyPageProps {
   onRatePlace: (place: NearbyPlace) => void;
   onAddWishFromPlace: (place: NearbyPlace) => Promise<void>;
   onSelectLocalEntry: (entry: NoodleEntry) => void;
+  onOpenAiAssistant: (currentLocation: ResolvedLocation | null) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -80,6 +82,7 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
   onRatePlace,
   onAddWishFromPlace,
   onSelectLocalEntry,
+  onOpenAiAssistant,
   onShowToast,
 }) => {
   const [location, setLocation] = useState<ResolvedLocation | null>(null);
@@ -383,6 +386,30 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
           <span className="shrink-0 inline-flex items-center text-[11px] font-semibold text-[#E47D55]">
             换商圈
             <ChevronRight size={14} />
+          </span>
+        </button>
+
+        {/* AI Noodle Sommelier Banner */}
+        <button
+          type="button"
+          onClick={() => onOpenAiAssistant(location)}
+          className="mt-2.5 w-full rounded-2xl bg-gradient-to-r from-[#FDF0E9] via-[#FFF9F2] to-[#FDF6E3] border border-[#F4C8B3] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform shadow-[0_2px_10px_rgba(228,125,85,0.08)]"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-[#E47D55] text-[#FFFDF9] flex items-center justify-center shrink-0">
+              <Sparkles size={14} />
+            </div>
+            <div className="min-w-0">
+              <div className="font-serif-jp text-[13.5px] font-bold text-[#3B2F2A] truncate">
+                不知道吃什么？让 AI 帮你挑一碗
+              </div>
+              <p className="text-[10.5px] text-[#8C7C72] truncate">
+                说出心情或预算 · 结合手账口味挑附近真店
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 rounded-full bg-[#E47D55] px-2.5 py-1 text-[10.5px] font-bold text-[#FFFDF9]">
+            去问问
           </span>
         </button>
 

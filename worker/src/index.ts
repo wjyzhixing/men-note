@@ -6,6 +6,8 @@ import {
   resolveSessionUser,
   verifyPassword,
 } from './auth';
+import { runAiRecommendWorkflow } from './ai/workflow';
+import type { AiRecommendRequest, AiSseEvent } from './ai/types';
 import {
   aggregatePlaceStatsFromD1,
   maskNickname,
@@ -55,9 +57,25 @@ app.get('/api/health', (c) => {
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
     amapEnabled: Boolean(c.env.AMAP_WEB_KEY),
+    aiEnabled: Boolean((c.env.AI_BASE_URL && c.env.AI_API_KEY) || c.env.AI),
     time: Date.now(),
   });
 });
+
+// Lightweight daily per-caller quota guard to protect AI credits on public endpoints
+const AI_RATE_BUCKET = new Map<string, { day: string; count: number }>();
+function checkAiDailyQuota(key: string, limit: number): boolean {
+  const day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const existing = AI_RATE_BUCKET.get(key);
+  if (!existing || existing.day !== day) {
+    if (AI_RATE_BUCKET.size > 500) AI_RATE_BUCKET.clear();
+    AI_RATE_BUCKET.set(key, { day, count: 1 });
+    return true;
+  }
+  if (existing.count >= limit) return false;
+  existing.count += 1;
+  return true;
+}
 
 // --- Tencent LBS Places & Community Reviews ---
 app.get('/api/places/regeo', async (c) => {
@@ -267,6 +285,112 @@ app.post('/api/places/amap-enrich', async (c) => {
     }
   }
   return c.json({ matched });
+});
+
+// --- v3.0 AI Noodle Sommelier (4-stage Workflow + Tools with SSE streaming) ---
+app.post('/api/ai/recommend', async (c) => {
+  if (!c.env.TENCENT_LBS_KEY) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+
+  const body = await c.req.json<Partial<AiRecommendRequest>>().catch(() => null);
+  const query = (body?.query || '').trim();
+  if (!query) {
+    return c.json({ error: '请先告诉我你现在想吃什么口味或心情呀～' }, 400);
+  }
+  if (
+    !body?.location ||
+    !Number.isFinite(Number(body.location.lat)) ||
+    !Number.isFinite(Number(body.location.lng))
+  ) {
+    return c.json({ error: '缺少有效定位坐标，请先获取位置或选择一个商圈' }, 400);
+  }
+
+  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(
+    () => null
+  );
+  const callerIp = c.req.header('CF-Connecting-IP') || 'anon';
+  const rateKey = resolvedAuth ? `u:${resolvedAuth.user.id}` : `ip:${callerIp}`;
+  const dailyLimit = resolvedAuth ? 40 : 15;
+  if (!checkAiDailyQuota(rateKey, dailyLimit)) {
+    return c.json({ error: '今天 AI 选面次数已经用完啦，明天再继续陪你探店哦～' }, 429);
+  }
+
+  const normalizedReq: AiRecommendRequest = {
+    query: query.slice(0, 200),
+    location: {
+      lat: Number(body.location.lat),
+      lng: Number(body.location.lng),
+      city: body.location.city,
+      district: body.location.district,
+      landmark: body.location.landmark,
+    },
+    localTime: body.localTime,
+    excludePoiIds: Array.isArray(body.excludePoiIds) ? body.excludePoiIds.slice(0, 20) : undefined,
+    tasteSummary: body.tasteSummary,
+    previousContext: body.previousContext,
+  };
+
+  const wantsSse =
+    (c.req.header('Accept') || '').includes('text/event-stream') &&
+    c.req.query('format') !== 'json';
+
+  if (!wantsSse) {
+    try {
+      const result = await runAiRecommendWorkflow(
+        c.env,
+        normalizedReq,
+        resolvedAuth?.user.id,
+        () => undefined
+      );
+      return c.json(result);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : 'AI 选面服务暂时开小差了，请稍后重试' },
+        502
+      );
+    }
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (ev: AiSseEvent) => {
+        try {
+          controller.enqueue(
+            encoder.encode(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`)
+          );
+        } catch {
+          // client disconnected
+        }
+      };
+      try {
+        await runAiRecommendWorkflow(c.env, normalizedReq, resolvedAuth?.user.id, send);
+      } catch (err) {
+        send({
+          event: 'error',
+          data: {
+            error: err instanceof Error ? err.message : 'AI 选面服务暂时开小差了，请稍后重试',
+          },
+        });
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // ignore
+        }
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'Access-Control-Allow-Origin': '*',
+    },
+  });
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {
