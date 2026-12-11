@@ -72,6 +72,8 @@
 
 | 模块 | 亮点细节 |
 | :--- | :--- |
+| **附近面馆雷达（v2.0 · 腾讯位置服务）** | 接入腾讯位置服务，支持 GPS 自动定位（WGS-84→GCJ-02 本地零配额纠偏）/ IP 兜底 / 商圈手动切换；一键筛选附近面馆、日式拉面、牛肉面、拌面、意面、乌冬、米线或全部餐馆；支持 **一键复制店名 / 地址 / 店名+地址** 与苹果/高德/腾讯地图导航 |
+| **双轨评分与面友评价（v2.0）** | 每家门店融合展示「我给的分」与云端匿名面友平均分、回头率、四维均分与高频标签；记面时支持 `📍 选附近面馆` 快捷关联地址，并可自由开关是否匿名分享评价 |
 | **日系文艺手账体验** | 暖白纸感背景（`#FAF6F0`）+ 溏心蛋暖橘（`#E47D55`）配色、定制手绘 SVG 图标、和纸胶带、暖胶片轻滤镜、**手账流 / 拍立得墙**双视图切换 |
 | **泛面食动态打分体系** | 覆盖日式拉面、中式汤面、拌面炒面、意面、乌冬、米线粉类、深夜泡面等 8 大品类；支持 **0.5 分步进手绘面碗打分**，四维小项随品类智能切换（汤面 `汤底灵魂` ↔ 干拌 `酱汁挂味`） |
 | **《花束》风温柔彩蛋** | 8 枚带盖章动效的橡皮印章（`一人食友好`、`下雨天必吃`、`深夜救赎` 等），保存记录后弹出「走出店门前记得摘下纸围裙哦」等轻提示 |
@@ -125,8 +127,8 @@ flowchart TD
         NodeAPI --> DiskImg
     end
 
-    subgraph ServerB["☁️ 方案 B：Cloudflare 全家桶"]
-        CFWorker["Cloudflare Workers + Hono<br/>Workers Assets + /api/*"]
+    subgraph ServerB["☁️ 方案 B：Cloudflare 全家桶（主开发）"]
+        CFWorker["Cloudflare Workers + Hono<br/>Workers Assets + /api/* + 腾讯 LBS 代理"]
         D1["Cloudflare D1 (SQLite)"]
         R2["Cloudflare R2（未开通自动降级 D1）"]
         CFWorker --> D1
@@ -170,12 +172,12 @@ sequenceDiagram
 ```text
 men-note/
 ├── src/                        # 前端 React 19 + TypeScript PWA
-│   ├── components/             # 互动面碗打分、四维雷达图、手账卡片、海报工坊、云端账号弹窗
+│   ├── components/             # 互动面碗打分、四维雷达图、手账卡片、门店详情抽屉、海报工坊、云端账号弹窗
 │   │   └── icons/NoodleIcons.tsx   # 全套定制手绘 SVG 图标与橡皮印章
-│   ├── pages/                  # JournalHome（面账首页）& PavilionPage（小馆/清单/榜单/图鉴）
-│   ├── db/                     # Dexie IndexedDB v2 封装与《花束》风示例手账
-│   ├── services/               # 云端 API 客户端与离线优先双向 LWW 同步引擎
-│   └── utils/                  # 图片压缩、纯 Canvas 三套海报渲染器、统计勋章、JSON 备份
+│   ├── pages/                  # JournalHome（面账首页）、NearbyPage（附近面馆雷达）、PavilionPage（清单/我的小馆）
+│   ├── db/                     # Dexie IndexedDB v3 封装与《花束》风示例手账
+│   ├── services/               # 云端 API 客户端（同步 + 腾讯 LBS 附近搜店）与离线优先双向 LWW 同步引擎
+│   └── utils/                  # 图片压缩、定位/复制/地图导航工具、纯 Canvas 三套海报渲染器、统计勋章、JSON 备份
 ├── server/                     # Node 22 原生 SQLite 单容器后端（Sealos / Docker / VPS）
 ├── worker/                     # Cloudflare Workers + D1 + R2 后端及迁移脚本
 ├── public/                     # PWA 图标（180/192/512 PNG & SVG）

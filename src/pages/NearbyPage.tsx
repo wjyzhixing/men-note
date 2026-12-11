@@ -1,0 +1,780 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownUp,
+  Check,
+  ChevronRight,
+  Compass,
+  Copy,
+  LocateFixed,
+  MapPin,
+  Search,
+  Share2,
+  Utensils,
+  X,
+} from 'lucide-react';
+import {
+  REVISIT_META,
+  type LocationSuggestion,
+  type NearbyPlace,
+  type NoodleEntry,
+  type ResolvedLocation,
+  type WishItem,
+} from '../types/noodle';
+import {
+  apiNearbyPlaces,
+  apiRegeoLocation,
+  apiSearchLocations,
+} from '../services/api';
+import {
+  copyToClipboard,
+  formatDistance,
+  getCurrentGpsPosition,
+} from '../utils/location';
+import { BowlScoreIcon, EmptyBowlIllustration } from '../components/icons/NoodleIcons';
+import { PlaceDetailSheet } from '../components/PlaceDetailSheet';
+
+interface NearbyPageProps {
+  token?: string;
+  localEntries: NoodleEntry[];
+  wishes: WishItem[];
+  onRatePlace: (place: NearbyPlace) => void;
+  onAddWishFromPlace: (place: NearbyPlace) => Promise<void>;
+  onSelectLocalEntry: (entry: NoodleEntry) => void;
+  onShowToast: (msg: string) => void;
+}
+
+interface QuickPreset {
+  id: string;
+  label: string;
+  keyword: string;
+  mode: 'noodle' | 'all';
+}
+
+const FLAVOR_PRESETS: QuickPreset[] = [
+  { id: 'noodle-all', label: '附近面馆', keyword: '面馆', mode: 'noodle' },
+  { id: 'ramen', label: '日式拉面', keyword: '拉面', mode: 'noodle' },
+  { id: 'beef', label: '牛肉面', keyword: '牛肉面', mode: 'noodle' },
+  { id: 'dry', label: '拌面炒面', keyword: '拌面', mode: 'noodle' },
+  { id: 'pasta', label: '意面', keyword: '意面', mode: 'noodle' },
+  { id: 'udon', label: '乌冬荞麦', keyword: '乌冬', mode: 'noodle' },
+  { id: 'rice', label: '米线粉类', keyword: '米线', mode: 'noodle' },
+  { id: 'all-food', label: '全部餐馆', keyword: '', mode: 'all' },
+];
+
+const RADIUS_OPTIONS = [
+  { value: 500, label: '500m' },
+  { value: 1000, label: '1km' },
+  { value: 2000, label: '2km' },
+  { value: 5000, label: '5km' },
+];
+
+const HOT_AREAS = ['三里屯', '国贸', '静安寺', '新天地', '西湖湖滨', '春熙路', '天河城'];
+
+export const NearbyPage: React.FC<NearbyPageProps> = ({
+  token,
+  localEntries,
+  wishes,
+  onRatePlace,
+  onAddWishFromPlace,
+  onSelectLocalEntry,
+  onShowToast,
+}) => {
+  const [location, setLocation] = useState<ResolvedLocation | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationHint, setLocationHint] = useState<string | null>(null);
+
+  const [activePreset, setActivePreset] = useState<QuickPreset>(FLAVOR_PRESETS[0]);
+  const [searchInput, setSearchInput] = useState('');
+  const [submittedKeyword, setSubmittedKeyword] = useState('');
+  const [radius, setRadius] = useState(2000);
+  const [sortBy, setSortBy] = useState<'distance' | 'score'>('distance');
+
+  const [places, setPlaces] = useState<NearbyPlace[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingPlaces, setLoadingPlaces] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Manual Area Picker Modal
+  const [areaPickerOpen, setAreaPickerOpen] = useState(false);
+  const [areaQuery, setAreaQuery] = useState('');
+  const [areaResults, setAreaResults] = useState<LocationSuggestion[]>([]);
+  const [searchingArea, setSearchingArea] = useState(false);
+
+  // Selected Place Detail Sheet & Copy feedback
+  const [selectedPlace, setSelectedPlace] = useState<NearbyPlace | null>(null);
+  const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
+
+  const detectLocation = useCallback(async (preferGps = true) => {
+    setLocating(true);
+    setErrorMsg(null);
+    setLocationHint(null);
+    try {
+      if (preferGps) {
+        try {
+          const gps = await getCurrentGpsPosition(8000);
+          const resolved = await apiRegeoLocation({
+            lat: gps.lat,
+            lng: gps.lng,
+            coordType: 'wgs84',
+          });
+          setLocation({ ...resolved, source: 'gps' });
+          return;
+        } catch {
+          // Graceful fallback to IP location
+          setLocationHint('未获取到 GPS 精确定位，已自动切到城市定位，可随时点上方切换商圈');
+        }
+      }
+      const ipLoc = await apiRegeoLocation();
+      setLocation({ ...ipLoc, source: 'ip' });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '定位服务暂时不可用，请稍后重试');
+    } finally {
+      setLocating(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    detectLocation(true);
+  }, [detectLocation]);
+
+  const effectiveMode: 'noodle' | 'all' = submittedKeyword.trim()
+    ? 'noodle'
+    : activePreset.mode;
+  const effectiveKeyword = submittedKeyword.trim() || activePreset.keyword;
+
+  const fetchPlaces = useCallback(
+    async (targetPage: number, append: boolean) => {
+      if (!location) return;
+      if (append) setLoadingMore(true);
+      else setLoadingPlaces(true);
+      setErrorMsg(null);
+
+      try {
+        const res = await apiNearbyPlaces(
+          {
+            lat: location.lat,
+            lng: location.lng,
+            coordType: 'gcj02',
+            keyword: effectiveKeyword,
+            mode: effectiveMode,
+            radius,
+            page: targetPage,
+            pageSize: 15,
+          },
+          token
+        );
+        setTotalCount(res.count);
+        setPage(res.page);
+        setHasMore(res.hasMore);
+        setPlaces((prev) => (append ? [...prev, ...res.places] : res.places));
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : '附近面馆加载失败，请重试');
+      } finally {
+        setLoadingPlaces(false);
+        setLoadingMore(false);
+      }
+    },
+    [location, effectiveKeyword, effectiveMode, radius, token]
+  );
+
+  useEffect(() => {
+    if (!location) return;
+    fetchPlaces(1, false);
+  }, [location, effectiveKeyword, effectiveMode, radius, fetchPlaces]);
+
+  // Merge local IndexedDB ratings so unlogged / just-saved bowls immediately appear on nearby cards
+  const enrichedPlaces = useMemo(() => {
+    const mapped = places.map((p) => {
+      const targetName = p.title.trim();
+      const mineLocal = localEntries.filter(
+        (e) => !e.isSample && (e.poiId === p.id || e.shopName.trim() === targetName)
+      );
+      if (mineLocal.length === 0) return p;
+
+      const avg = Number(
+        (mineLocal.reduce((acc, e) => acc + e.overallScore, 0) / mineLocal.length).toFixed(1)
+      );
+      const mergedMyStats = p.myStats ?? {
+        count: mineLocal.length,
+        avgScore: avg,
+        latestScore: mineLocal[0].overallScore,
+        revisit: mineLocal[0].revisit,
+      };
+      return {
+        ...p,
+        myStats: mergedMyStats,
+      };
+    });
+
+    if (sortBy === 'score') {
+      return [...mapped].sort((a, b) => {
+        const scoreA = a.communityStats.avgScore ?? a.myStats?.avgScore ?? -1;
+        const scoreB = b.communityStats.avgScore ?? b.myStats?.avgScore ?? -1;
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return a.distance - b.distance;
+      });
+    }
+    return mapped;
+  }, [places, localEntries, sortBy]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittedKeyword(searchInput.trim());
+  };
+
+  const handleSelectPreset = (preset: QuickPreset) => {
+    setActivePreset(preset);
+    setSearchInput('');
+    setSubmittedKeyword('');
+  };
+
+  const handleCopyCard = async (
+    e: React.MouseEvent,
+    place: NearbyPlace,
+    kind: 'name' | 'addr' | 'both'
+  ) => {
+    e.stopPropagation();
+    const text =
+      kind === 'name'
+        ? place.title
+        : kind === 'addr'
+          ? place.address || place.title
+          : `${place.title}｜${place.address || place.district || ''}`;
+
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      const key = `${place.id}:${kind}`;
+      setCopiedIdKey(key);
+      window.setTimeout(() => setCopiedIdKey((prev) => (prev === key ? null : prev)), 1500);
+      onShowToast(
+        kind === 'name'
+          ? `已复制店名：${place.title}`
+          : kind === 'addr'
+            ? '已复制店铺地址'
+            : '已复制「店名 + 地址」，可直接粘贴发微信！'
+      );
+    }
+  };
+
+  const handleSearchArea = async (queryText?: string) => {
+    const q = (queryText ?? areaQuery).trim();
+    if (!q) return;
+    setSearchingArea(true);
+    try {
+      const res = await apiSearchLocations(q, location?.city || undefined);
+      setAreaResults(res.items);
+      if (res.items.length === 0) {
+        onShowToast('没找到这个商圈，可以带上城市名试试，如「上海静安寺」');
+      }
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '商圈搜索失败');
+    } finally {
+      setSearchingArea(false);
+    }
+  };
+
+  const handlePickArea = (item: LocationSuggestion) => {
+    setLocation({
+      lat: item.lat,
+      lng: item.lng,
+      city: item.city,
+      district: item.district,
+      landmark: item.title,
+      address: item.address || item.title,
+      source: 'manual',
+    });
+    setLocationHint(null);
+    setAreaPickerOpen(false);
+    setAreaQuery('');
+    setAreaResults([]);
+  };
+
+  return (
+    <div className="safe-bottom-nav">
+      {/* Header + Location Strip */}
+      <header className="px-4 pt-3 pb-2 safe-top">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="font-serif-jp text-[20px] font-bold text-[#3B2F2A] flex items-center gap-1.5">
+              <Compass size={19} className="text-[#E47D55]" />
+              附近找面
+            </h1>
+            <p className="text-[11px] text-[#8C7C72] mt-0.5">
+              腾讯位置服务探店 · 看口碑 · 一键复制约饭
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => detectLocation(true)}
+            disabled={locating}
+            className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-1.5 text-xs font-semibold text-[#6B5B53] active:scale-95"
+          >
+            <LocateFixed size={13} className={`text-[#E47D55] ${locating ? 'animate-spin' : ''}`} />
+            <span>{locating ? '定位中…' : '重新定位'}</span>
+          </button>
+        </div>
+
+        {/* Clickable Current Location Bar */}
+        <button
+          type="button"
+          onClick={() => setAreaPickerOpen(true)}
+          className="mt-3 w-full paper-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-[#FDF0E9] flex items-center justify-center shrink-0">
+              <MapPin size={14} className="text-[#E47D55]" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-[#3B2F2A] truncate">
+                  {locating
+                    ? '正在获取当前位置…'
+                    : location?.landmark || '点此选择商圈或开启定位'}
+                </span>
+                {location && (
+                  <span className="shrink-0 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[9.5px] text-[#8C7C72]">
+                    {location.source === 'gps'
+                      ? 'GPS精准'
+                      : location.source === 'manual'
+                        ? '自选商圈'
+                        : '城市定位'}
+                  </span>
+                )}
+              </div>
+              {location?.city && (
+                <p className="text-[10.5px] text-[#8C7C72] truncate">
+                  {[location.city, location.district].filter(Boolean).join(' · ')}
+                </p>
+              )}
+            </div>
+          </div>
+          <span className="shrink-0 inline-flex items-center text-[11px] font-semibold text-[#E47D55]">
+            换商圈
+            <ChevronRight size={14} />
+          </span>
+        </button>
+
+        {locationHint && (
+          <p className="mt-2 px-1 text-[11px] text-[#A87822] leading-snug">{locationHint}</p>
+        )}
+
+        {/* Search Input */}
+        <form onSubmit={handleSearchSubmit} className="mt-2.5 flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#A69589]"
+            />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="搜附近面馆、拉面、拌面或餐馆…"
+              className="w-full rounded-full bg-[#FFFDF9] border border-[#EAE0D2] pl-9 pr-8 py-2 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+            />
+            {(searchInput || submittedKeyword) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setSubmittedKeyword('');
+                }}
+                aria-label="清空搜索"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8C7C72]"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="shrink-0 rounded-full bg-[#E47D55] px-4 py-2 text-xs font-bold text-[#FFFDF9] active:scale-95"
+          >
+            搜索
+          </button>
+        </form>
+      </header>
+
+      {/* Flavor Preset Pills */}
+      <div className="px-4 mt-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {FLAVOR_PRESETS.map((preset) => {
+          const active = !submittedKeyword && activePreset.id === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => handleSelectPreset(preset)}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border transition-colors ${
+                active
+                  ? 'bg-[#3B2F2A] text-[#FFFDF9] border-[#3B2F2A]'
+                  : 'bg-[#FFFDF9] text-[#6B5B53] border-[#EAE0D2]'
+              }`}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Radius + Sort Controls */}
+      <div className="px-4 mt-2.5 flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1">
+          {RADIUS_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setRadius(opt.value)}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors ${
+                radius === opt.value
+                  ? 'bg-[#FDF0E9] text-[#C65B32] border-[#F4C8B3] font-bold'
+                  : 'bg-[#FFFDF9] text-[#8C7C72] border-[#EAE0D2]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setSortBy((s) => (s === 'distance' ? 'score' : 'distance'))}
+          className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-1 text-[11px] font-medium text-[#6B5B53] active:scale-95"
+        >
+          <ArrowDownUp size={11} className="text-[#E47D55]" />
+          <span>{sortBy === 'distance' ? '距离最近' : '高分优先'}</span>
+        </button>
+      </div>
+
+      {/* Places List */}
+      <main className="px-4 mt-3 space-y-3">
+        {errorMsg && (
+          <div className="paper-card rounded-2xl p-4 text-center space-y-2 border-[#EFCFD4] bg-[#FAEEF0]/70">
+            <p className="text-xs text-[#9E4250]">{errorMsg}</p>
+            <button
+              type="button"
+              onClick={() => (location ? fetchPlaces(1, false) : detectLocation(true))}
+              className="rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-4 py-1.5 text-xs font-semibold text-[#E47D55]"
+            >
+              重新试试
+            </button>
+          </div>
+        )}
+
+        {loadingPlaces ? (
+          <div className="space-y-3">
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="paper-card rounded-[20px] p-4 space-y-2.5 animate-pulse"
+              >
+                <div className="h-4 w-2/3 rounded-lg bg-[#EFE6D8]" />
+                <div className="h-3 w-full rounded-lg bg-[#F5EFE5]" />
+                <div className="h-8 w-full rounded-xl bg-[#FAF6F0]" />
+              </div>
+            ))}
+          </div>
+        ) : !errorMsg && enrichedPlaces.length === 0 && location ? (
+          <div className="paper-card rounded-[22px] px-6 py-10 text-center flex flex-col items-center">
+            <EmptyBowlIllustration size={120} />
+            <p className="mt-2 text-sm font-medium text-[#6B5B53]">
+              这片 {formatDistance(radius)} 内没搜到相关餐馆
+            </p>
+            <p className="mt-1 text-xs text-[#8C7C72]">
+              可以扩大半径到 5km，或切换成「全部餐馆」逛逛～
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              {radius < 5000 && (
+                <button
+                  type="button"
+                  onClick={() => setRadius(5000)}
+                  className="rounded-full bg-[#E47D55] px-4 py-1.5 text-xs font-bold text-white"
+                >
+                  扩大到 5km
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleSelectPreset(FLAVOR_PRESETS[FLAVOR_PRESETS.length - 1])}
+                className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-4 py-1.5 text-xs font-semibold text-[#6B5B53]"
+              >
+                看全部餐馆
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {enrichedPlaces.length > 0 && (
+              <div className="flex items-center justify-between px-1 text-[11px] text-[#8C7C72]">
+                <span>
+                  周边共找到 {totalCount} 家{submittedKeyword ? `「${submittedKeyword}」` : activePreset.label}
+                </span>
+                <span>点卡片看评价与导航</span>
+              </div>
+            )}
+
+            {enrichedPlaces.map((place, idx) => {
+              const shortCat = place.category.includes(':')
+                ? place.category.split(':').pop()
+                : place.category;
+              const nameCopied = copiedIdKey === `${place.id}:name`;
+              const addrCopied = copiedIdKey === `${place.id}:addr`;
+              const bothCopied = copiedIdKey === `${place.id}:both`;
+
+              return (
+                <article
+                  key={place.id}
+                  style={{ animationDelay: `${Math.min(idx * 35, 200)}ms` }}
+                  className="animate-fade-up paper-card rounded-[20px] p-3.5 space-y-2.5"
+                >
+                  {/* Clickable Upper Info Area -> Opens PlaceDetailSheet */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlace(place)}
+                    className="w-full text-left block active:opacity-85"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A] leading-snug flex-1">
+                        {place.title}
+                      </h3>
+                      <span className="shrink-0 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[11px] font-semibold text-[#C65B32] font-mono-receipt">
+                        {formatDistance(place.distance)}
+                      </span>
+                    </div>
+
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-[#8C7C72]">
+                      <MapPin size={12} className="text-[#E47D55] shrink-0" />
+                      <span className="truncate flex-1">{place.address || place.district}</span>
+                      {shortCat && (
+                        <span className="shrink-0 rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[10px] text-[#8C7C72]">
+                          {shortCat}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Dual Rating Strip */}
+                    <div className="mt-2 flex items-center flex-wrap gap-1.5">
+                      {place.myStats && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-0.5 text-[11px] font-bold text-[#C65B32]">
+                          <BowlScoreIcon fill="full" size={13} />
+                          我评 {place.myStats.avgScore.toFixed(1)} ·{' '}
+                          {REVISIT_META[place.myStats.revisit].label}
+                        </span>
+                      )}
+
+                      {place.communityStats.reviewCount > 0 &&
+                      place.communityStats.avgScore !== null ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF6E3] border border-[#EFE0B3] px-2.5 py-0.5 text-[11px] font-semibold text-[#9E6E16]">
+                          面友 {place.communityStats.avgScore.toFixed(1)} 分（
+                          {place.communityStats.reviewCount}评）
+                        </span>
+                      ) : (
+                        !place.myStats && (
+                          <span className="text-[11px] text-[#A8988C]">
+                            暂无面友评分 · 点开可查看或抢先打分
+                          </span>
+                        )
+                      )}
+
+                      {place.communityStats.topTags.slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[10.5px] text-[#7D6D63]"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+
+                  {/* Quick Copy & Rate Action Bar */}
+                  <div className="pt-2.5 paper-dashed flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyCard(e, place, 'name')}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 transition-colors active:scale-95 ${
+                          nameCopied
+                            ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {nameCopied ? <Check size={11} /> : <Copy size={11} />}
+                        {nameCopied ? '已复制' : '店名'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyCard(e, place, 'addr')}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 transition-colors active:scale-95 ${
+                          addrCopied
+                            ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {addrCopied ? <Check size={11} /> : <Copy size={11} />}
+                        {addrCopied ? '已复制' : '地址'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyCard(e, place, 'both')}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 transition-colors active:scale-95 ${
+                          bothCopied
+                            ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {bothCopied ? <Check size={11} /> : <Share2 size={11} />}
+                        {bothCopied ? '已复制' : '复制约饭'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onRatePlace(place)}
+                      className="shrink-0 rounded-full bg-[#E47D55] px-3 py-1 text-[11px] font-bold text-[#FFFDF9] inline-flex items-center gap-1 active:scale-95 transition-transform"
+                    >
+                      <Utensils size={11} />
+                      去打分
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+
+            {hasMore && (
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => fetchPlaces(page + 1, true)}
+                className="w-full rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] py-3 text-xs font-bold text-[#6B5B53] active:scale-[0.99] disabled:opacity-50"
+              >
+                {loadingMore ? '正在加载更多面馆…' : '加载更多附近好店'}
+              </button>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Manual Area / District Picker Sheet */}
+      {areaPickerOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-[#3B2F2A]/45 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="切换商圈或城市"
+        >
+          <div className="animate-sheet-up w-full max-w-[440px] max-h-[82dvh] flex flex-col rounded-t-[28px] bg-[#FAF6F0] border-t border-[#EAE0D2] overflow-hidden">
+            <header className="shrink-0 flex items-center justify-between px-5 py-3.5 bg-[#FFFDF9] border-b border-[#EAE0D2]">
+              <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                切换商圈 / 城市
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAreaPickerOpen(false)}
+                aria-label="关闭切换商圈"
+                className="w-8 h-8 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] flex items-center justify-center text-[#6B5B53]"
+              >
+                <X size={16} />
+              </button>
+            </header>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 safe-bottom">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSearchArea();
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={areaQuery}
+                  onChange={(e) => setAreaQuery(e.target.value)}
+                  placeholder="输入商圈、地铁站或城市，如「静安寺」"
+                  className="flex-1 rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] px-3.5 py-2.5 text-[16px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                />
+                <button
+                  type="submit"
+                  disabled={searchingArea}
+                  className="rounded-xl bg-[#E47D55] px-4 py-2.5 text-sm font-bold text-white active:scale-95 disabled:opacity-50"
+                >
+                  {searchingArea ? '搜索中' : '查找'}
+                </button>
+              </form>
+
+              <div>
+                <div className="text-[11px] font-bold text-[#8C7C72] mb-2">热门探店商圈</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {HOT_AREAS.map((area) => (
+                    <button
+                      key={area}
+                      type="button"
+                      onClick={() => {
+                        setAreaQuery(area);
+                        handleSearchArea(area);
+                      }}
+                      className="rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-1 text-xs text-[#6B5B53] active:scale-95"
+                    >
+                      {area}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {areaResults.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold text-[#8C7C72]">选择目标位置</div>
+                  {areaResults.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handlePickArea(item)}
+                      className="w-full paper-card rounded-2xl p-3 text-left flex items-center justify-between gap-2 active:scale-[0.99]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#3B2F2A] truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-[#8C7C72] truncate mt-0.5">
+                          {(() => {
+                            const fullPrefix = `${item.city || ''}${item.district || ''}`;
+                            let cleanAddr = item.address || '';
+                            if (fullPrefix && cleanAddr.startsWith(fullPrefix)) {
+                              cleanAddr = cleanAddr.slice(fullPrefix.length);
+                            } else if (item.city && cleanAddr.startsWith(item.city)) {
+                              cleanAddr = cleanAddr.slice(item.city.length);
+                            }
+                            return [item.city, item.district, cleanAddr].filter(Boolean).join(' · ');
+                          })()}
+                        </div>
+                      </div>
+                      <ChevronRight size={15} className="text-[#B5A79D] shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shop Detail & Reviews Drawer */}
+      <PlaceDetailSheet
+        place={selectedPlace}
+        token={token}
+        localEntries={localEntries}
+        wishes={wishes}
+        onClose={() => setSelectedPlace(null)}
+        onRatePlace={onRatePlace}
+        onAddWishFromPlace={onAddWishFromPlace}
+        onSelectLocalEntry={onSelectLocalEntry}
+        onShowToast={onShowToast}
+      />
+    </div>
+  );
+};

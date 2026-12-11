@@ -6,6 +6,15 @@ import {
   resolveSessionUser,
   verifyPassword,
 } from './auth';
+import {
+  aggregatePlaceStatsFromD1,
+  maskNickname,
+  queryTencentIpLocation,
+  queryTencentNearby,
+  queryTencentRegeo,
+  queryTencentSuggestions,
+  wgs84ToGcj02,
+} from './places';
 import { getPhotoMedia, parseDataUrlImage, putPhotoMedia } from './storage';
 import type {
   AuthUser,
@@ -41,7 +50,287 @@ app.get('/api/health', (c) => {
     ok: true,
     service: 'men-note-worker',
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
+    lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
     time: Date.now(),
+  });
+});
+
+// --- Tencent LBS Places & Community Reviews ---
+app.get('/api/places/regeo', async (c) => {
+  const key = c.env.TENCENT_LBS_KEY;
+  if (!key) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+
+  const latParam = c.req.query('lat');
+  const lngParam = c.req.query('lng');
+  const coordType = (c.req.query('coordType') || 'wgs84').toLowerCase();
+
+  try {
+    if (latParam && lngParam) {
+      const rawLat = Number(latParam);
+      const rawLng = Number(lngParam);
+      if (Number.isNaN(rawLat) || Number.isNaN(rawLng)) {
+        return c.json({ error: '无效的经纬度坐标' }, 400);
+      }
+      const gcj = coordType === 'gcj02' ? { lat: rawLat, lng: rawLng } : wgs84ToGcj02(rawLat, rawLng);
+      const info = await queryTencentRegeo(key, gcj.lat, gcj.lng);
+      return c.json({ ...info, source: 'gps' });
+    }
+
+    const clientIp =
+      c.req.header('CF-Connecting-IP') ||
+      c.req.header('X-Forwarded-For')?.split(',')[0]?.trim();
+    const info = await queryTencentIpLocation(key, clientIp);
+    return c.json({ ...info, source: 'ip' });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : '位置解析失败，请稍后重试' },
+      502
+    );
+  }
+});
+
+app.get('/api/places/geocode', async (c) => {
+  const key = c.env.TENCENT_LBS_KEY;
+  if (!key) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+
+  const address = (c.req.query('address') || c.req.query('keyword') || '').trim();
+  const region = (c.req.query('region') || '').trim() || undefined;
+  if (!address) {
+    return c.json({ error: '请输入商圈、地铁站或地名' }, 400);
+  }
+
+  try {
+    const items = await queryTencentSuggestions(key, address, region);
+    return c.json({ items });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : '商圈搜索失败' },
+      502
+    );
+  }
+});
+
+app.get('/api/places/nearby', async (c) => {
+  const key = c.env.TENCENT_LBS_KEY;
+  if (!key) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+
+  const rawLat = Number(c.req.query('lat'));
+  const rawLng = Number(c.req.query('lng'));
+  if (Number.isNaN(rawLat) || Number.isNaN(rawLng)) {
+    return c.json({ error: '缺少有效的经纬度坐标' }, 400);
+  }
+
+  const coordType = (c.req.query('coordType') || 'gcj02').toLowerCase();
+  const gcj = coordType === 'gcj02' ? { lat: rawLat, lng: rawLng } : wgs84ToGcj02(rawLat, rawLng);
+  const keyword = (c.req.query('keyword') || '').trim();
+  const mode = c.req.query('mode') === 'all' ? 'all' : 'noodle';
+  const radius = Math.min(10000, Math.max(200, Number(c.req.query('radius') || 2000)));
+  const page = Math.max(1, Math.min(10, Number(c.req.query('page') || 1)));
+  const pageSize = Math.max(1, Math.min(20, Number(c.req.query('pageSize') || 15)));
+
+  try {
+    const [searchRes, resolvedAuth] = await Promise.all([
+      queryTencentNearby(key, {
+        lat: gcj.lat,
+        lng: gcj.lng,
+        keyword,
+        mode,
+        radius,
+        page,
+        pageSize,
+      }),
+      resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null),
+    ]);
+
+    const statsMap = await aggregatePlaceStatsFromD1(
+      c.env.DB,
+      searchRes.items,
+      resolvedAuth?.user.id
+    );
+
+    const places = searchRes.items.map((poi) => {
+      const stats = statsMap.get(poi.id) ?? {
+        communityStats: { reviewCount: 0, avgScore: null, topTags: [] },
+      };
+      return {
+        id: poi.id,
+        title: poi.title,
+        address: poi.address,
+        tel: poi.tel || undefined,
+        category: poi.category,
+        distance: Math.round(poi._distance ?? 0),
+        location: poi.location,
+        city: poi.ad_info?.city,
+        district: poi.ad_info?.district,
+        myStats: stats.myStats,
+        communityStats: stats.communityStats,
+      };
+    });
+
+    return c.json({
+      count: searchRes.count,
+      page,
+      pageSize,
+      hasMore: page * pageSize < searchRes.count && places.length === pageSize,
+      center: gcj,
+      places,
+    });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : '搜索附近面馆失败，请稍后重试' },
+      502
+    );
+  }
+});
+
+app.get('/api/places/:poiId/reviews', async (c) => {
+  const poiId = c.req.param('poiId');
+  const shopName = (c.req.query('shopName') || '').trim();
+  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(
+    () => null
+  );
+  const currentUserId = resolvedAuth?.user.id;
+
+  const where = shopName
+    ? '(e.poi_id = ? OR (e.poi_id IS NULL AND e.shop_name = ?))'
+    : 'e.poi_id = ?';
+  const binds = shopName ? [poiId, shopName] : [poiId];
+
+  const rows =
+    (
+      await c.env.DB.prepare(
+        `SELECT e.id, e.user_id, u.nickname, e.noodle_name, e.shop_name, e.category,
+                e.overall_score, e.sub_scores_json, e.revisit, e.stamp, e.tags_json,
+                e.price, e.eaten_at, e.note, e.photos_json, e.is_public_review, e.created_at
+         FROM entries e
+         JOIN users u ON u.id = e.user_id
+         WHERE e.deleted_at IS NULL AND ${where}
+         ORDER BY e.eaten_at DESC, e.created_at DESC
+         LIMIT 50`
+      )
+        .bind(...binds)
+        .all<{
+          id: string;
+          user_id: string;
+          nickname: string;
+          noodle_name: string;
+          shop_name: string;
+          category: string;
+          overall_score: number;
+          sub_scores_json: string | null;
+          revisit: 'must' | 'maybe' | 'no';
+          stamp: string | null;
+          tags_json: string;
+          price: number | null;
+          eaten_at: string;
+          note: string;
+          photos_json: string;
+          is_public_review: number;
+          created_at: number;
+        }>()
+    ).results ?? [];
+
+  const publicRows = rows.filter((r) => r.is_public_review === 1);
+  const myRows = currentUserId ? rows.filter((r) => r.user_id === currentUserId) : [];
+
+  let scoreSum = 0;
+  let mustCount = 0;
+  const subSums = { noodle: 0, soupOrSauce: 0, toppings: 0, vibe: 0, count: 0 };
+  const tagFreq = new Map<string, number>();
+
+  for (const r of publicRows) {
+    scoreSum += r.overall_score;
+    if (r.revisit === 'must') mustCount += 1;
+    if (r.sub_scores_json) {
+      try {
+        const sub = JSON.parse(r.sub_scores_json) as {
+          noodle?: number;
+          soupOrSauce?: number;
+          toppings?: number;
+          vibe?: number;
+        };
+        if (typeof sub.noodle === 'number') {
+          subSums.noodle += sub.noodle;
+          subSums.soupOrSauce += sub.soupOrSauce ?? 0;
+          subSums.toppings += sub.toppings ?? 0;
+          subSums.vibe += sub.vibe ?? 0;
+          subSums.count += 1;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      const parsed = JSON.parse(r.tags_json || '[]') as string[];
+      for (const t of parsed) tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
+    } catch {
+      // ignore
+    }
+  }
+
+  const topTags = Array.from(tagFreq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([tag, count]) => ({ tag, count }));
+
+  const formatReview = (r: (typeof rows)[number], isMine: boolean) => {
+    let photos: string[] = [];
+    let tags: string[] = [];
+    try {
+      photos = JSON.parse(r.photos_json || '[]') as string[];
+    } catch {
+      photos = [];
+    }
+    try {
+      tags = JSON.parse(r.tags_json || '[]') as string[];
+    } catch {
+      tags = [];
+    }
+    return {
+      id: r.id,
+      isMine,
+      authorLabel: isMine ? `${r.nickname}（我）` : maskNickname(r.nickname),
+      noodleName: r.noodle_name,
+      category: r.category,
+      overallScore: r.overall_score,
+      revisit: r.revisit,
+      stamp: r.stamp ?? undefined,
+      tags,
+      price: r.price ?? undefined,
+      eatenAt: r.eaten_at,
+      note: r.note,
+      coverPhoto: photos[0] ?? undefined,
+    };
+  };
+
+  return c.json({
+    summary: {
+      reviewCount: publicRows.length,
+      avgScore:
+        publicRows.length > 0 ? Number((scoreSum / publicRows.length).toFixed(1)) : null,
+      revisitMustPercent:
+        publicRows.length > 0 ? Math.round((mustCount / publicRows.length) * 100) : 0,
+      subScoreAvg:
+        subSums.count > 0
+          ? {
+              noodle: Number((subSums.noodle / subSums.count).toFixed(1)),
+              soupOrSauce: Number((subSums.soupOrSauce / subSums.count).toFixed(1)),
+              toppings: Number((subSums.toppings / subSums.count).toFixed(1)),
+              vibe: Number((subSums.vibe / subSums.count).toFixed(1)),
+            }
+          : null,
+      topTags,
+    },
+    myReviews: myRows.map((r) => formatReview(r, true)),
+    publicReviews: publicRows
+      .filter((r) => !currentUserId || r.user_id !== currentUserId)
+      .map((r) => formatReview(r, false)),
   });
 });
 
@@ -270,8 +559,9 @@ app.post('/api/sync', requireAuth, async (c) => {
         id, user_id, noodle_name, shop_name, is_homemade, category,
         overall_score, sub_scores_json, revisit, stamp, tags_json,
         price, eaten_at, weather, companion, note, photos_json,
-        use_film_filter, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        use_film_filter, poi_id, shop_address, shop_lat, shop_lng, is_public_review,
+        created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, id) DO UPDATE SET
         noodle_name = excluded.noodle_name,
         shop_name = excluded.shop_name,
@@ -289,6 +579,11 @@ app.post('/api/sync', requireAuth, async (c) => {
         note = excluded.note,
         photos_json = excluded.photos_json,
         use_film_filter = excluded.use_film_filter,
+        poi_id = excluded.poi_id,
+        shop_address = excluded.shop_address,
+        shop_lat = excluded.shop_lat,
+        shop_lng = excluded.shop_lng,
+        is_public_review = excluded.is_public_review,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at`
     )
@@ -311,6 +606,11 @@ app.post('/api/sync', requireAuth, async (c) => {
         item.note ?? '',
         JSON.stringify(Array.isArray(item.photos) ? item.photos : []),
         item.useFilmFilter ? 1 : 0,
+        item.poiId ?? null,
+        item.shopAddress ?? null,
+        typeof item.shopLat === 'number' ? item.shopLat : null,
+        typeof item.shopLng === 'number' ? item.shopLng : null,
+        item.isPublicReview === false ? 0 : 1,
         Number(item.createdAt ?? item.updatedAt),
         item.updatedAt,
         item.deletedAt ?? null
@@ -335,14 +635,20 @@ app.post('/api/sync', requireAuth, async (c) => {
     await c.env.DB.prepare(
       `INSERT INTO wishes (
         id, user_id, shop_name, recommended_noodle, area, source,
-        memo, visited, linked_entry_id, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        memo, poi_id, address, tel, lat, lng,
+        visited, linked_entry_id, created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, id) DO UPDATE SET
         shop_name = excluded.shop_name,
         recommended_noodle = excluded.recommended_noodle,
         area = excluded.area,
         source = excluded.source,
         memo = excluded.memo,
+        poi_id = excluded.poi_id,
+        address = excluded.address,
+        tel = excluded.tel,
+        lat = excluded.lat,
+        lng = excluded.lng,
         visited = excluded.visited,
         linked_entry_id = excluded.linked_entry_id,
         updated_at = excluded.updated_at,
@@ -356,6 +662,11 @@ app.post('/api/sync', requireAuth, async (c) => {
         w.area ?? null,
         w.source ?? null,
         w.memo ?? null,
+        w.poiId ?? null,
+        w.address ?? null,
+        w.tel ?? null,
+        typeof w.lat === 'number' ? w.lat : null,
+        typeof w.lng === 'number' ? w.lng : null,
         w.visited ? 1 : 0,
         w.linkedEntryId ?? null,
         Number(w.createdAt ?? w.updatedAt),
@@ -388,6 +699,11 @@ app.post('/api/sync', requireAuth, async (c) => {
       note: string;
       photos_json: string;
       use_film_filter: number;
+      poi_id: string | null;
+      shop_address: string | null;
+      shop_lat: number | null;
+      shop_lng: number | null;
+      is_public_review: number | null;
       created_at: number;
       updated_at: number;
       deleted_at: number | null;
@@ -404,6 +720,11 @@ app.post('/api/sync', requireAuth, async (c) => {
       area: string | null;
       source: string | null;
       memo: string | null;
+      poi_id: string | null;
+      address: string | null;
+      tel: string | null;
+      lat: number | null;
+      lng: number | null;
       visited: number;
       linked_entry_id: string | null;
       created_at: number;
@@ -429,6 +750,11 @@ app.post('/api/sync', requireAuth, async (c) => {
     note: r.note,
     photos: JSON.parse(r.photos_json || '[]'),
     useFilmFilter: r.use_film_filter === 1,
+    poiId: r.poi_id ?? undefined,
+    shopAddress: r.shop_address ?? undefined,
+    shopLat: r.shop_lat ?? undefined,
+    shopLng: r.shop_lng ?? undefined,
+    isPublicReview: r.is_public_review === 0 ? false : true,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     deletedAt: r.deleted_at ?? undefined,
@@ -441,6 +767,11 @@ app.post('/api/sync', requireAuth, async (c) => {
     area: r.area ?? undefined,
     source: r.source ?? undefined,
     memo: r.memo ?? undefined,
+    poiId: r.poi_id ?? undefined,
+    address: r.address ?? undefined,
+    tel: r.tel ?? undefined,
+    lat: r.lat ?? undefined,
+    lng: r.lng ?? undefined,
     visited: r.visited === 1,
     linkedEntryId: r.linked_entry_id ?? undefined,
     createdAt: r.created_at,

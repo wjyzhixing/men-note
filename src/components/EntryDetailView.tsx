@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import {
+  Check,
   ChevronLeft,
+  Copy,
   Edit3,
   Home,
   MapPin,
+  Navigation,
   Share2,
   Trash2,
   Users,
@@ -17,6 +20,7 @@ import {
   type NoodleEntry,
 } from '../types/noodle';
 import { resolveApiUrl } from '../services/api';
+import { copyToClipboard, getMapNavLinks } from '../utils/location';
 import {
   BowlScoreIcon,
   CategoryArtIcon,
@@ -42,6 +46,7 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
 }) => {
   const [activePhoto, setActivePhoto] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedAddr, setCopiedAddr] = useState(false);
 
   if (!entry) return null;
 
@@ -219,6 +224,57 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                       {revisit.label}
                     </span>
                   </div>
+                  {!entry.isHomemade && (
+                    <div className="mt-2 flex items-center flex-wrap gap-1.5 text-[11px]">
+                      {entry.shopAddress && (
+                        <span className="text-[#8C7C72] w-full truncate">
+                          地址：{entry.shopAddress}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const text = entry.shopAddress
+                            ? `${entry.shopName}｜${entry.shopAddress}`
+                            : entry.shopName;
+                          if (await copyToClipboard(text)) {
+                            setCopiedAddr(true);
+                            window.setTimeout(() => setCopiedAddr(false), 1600);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border transition-colors ${
+                          copiedAddr
+                            ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {copiedAddr ? <Check size={11} /> : <Copy size={11} />}
+                        {copiedAddr
+                          ? '已复制'
+                          : entry.shopAddress
+                            ? '复制店名+地址'
+                            : '复制店名'}
+                      </button>
+                      {typeof entry.shopLat === 'number' && typeof entry.shopLng === 'number' && (
+                        <a
+                          href={
+                            getMapNavLinks({
+                              title: entry.shopName,
+                              address: entry.shopAddress,
+                              lat: entry.shopLat,
+                              lng: entry.shopLng,
+                            }).apple
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-0.5 text-[#6B5B53]"
+                        >
+                          <Navigation size={11} className="text-[#E47D55]" />
+                          去导航
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {entry.stamp && <RubberStamp stampId={entry.stamp} size="md" />}
               </div>

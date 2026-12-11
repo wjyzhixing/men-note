@@ -1,4 +1,12 @@
-import type { CloudUser, NoodleEntry, WishItem } from '../types/noodle';
+import type {
+  CloudUser,
+  LocationSuggestion,
+  NearbyPlace,
+  NoodleEntry,
+  PlaceReviewsResponse,
+  ResolvedLocation,
+  WishItem,
+} from '../types/noodle';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
@@ -122,6 +130,88 @@ export function apiSync(
       method: 'POST',
       body: JSON.stringify(payload),
     },
+    token
+  );
+}
+
+// --- Tencent LBS Places & Reviews API ---
+export function apiRegeoLocation(coords?: {
+  lat: number;
+  lng: number;
+  coordType?: 'wgs84' | 'gcj02';
+}): Promise<ResolvedLocation> {
+  const params = new URLSearchParams();
+  if (coords) {
+    params.set('lat', String(coords.lat));
+    params.set('lng', String(coords.lng));
+    params.set('coordType', coords.coordType ?? 'wgs84');
+  }
+  const qs = params.toString();
+  return apiRequest<ResolvedLocation>(`/api/places/regeo${qs ? `?${qs}` : ''}`, {
+    method: 'GET',
+  });
+}
+
+export function apiSearchLocations(
+  address: string,
+  region?: string
+): Promise<{ items: LocationSuggestion[] }> {
+  const params = new URLSearchParams({ address });
+  if (region) params.set('region', region);
+  return apiRequest<{ items: LocationSuggestion[] }>(
+    `/api/places/geocode?${params.toString()}`,
+    { method: 'GET' }
+  );
+}
+
+export interface NearbyPlacesResponse {
+  count: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+  center: { lat: number; lng: number };
+  places: NearbyPlace[];
+}
+
+export function apiNearbyPlaces(
+  params: {
+    lat: number;
+    lng: number;
+    coordType?: 'gcj02' | 'wgs84';
+    keyword?: string;
+    mode?: 'noodle' | 'all';
+    radius?: number;
+    page?: number;
+    pageSize?: number;
+  },
+  token?: string
+): Promise<NearbyPlacesResponse> {
+  const qs = new URLSearchParams({
+    lat: String(params.lat),
+    lng: String(params.lng),
+    coordType: params.coordType ?? 'gcj02',
+    mode: params.mode ?? 'noodle',
+    radius: String(params.radius ?? 2000),
+    page: String(params.page ?? 1),
+    pageSize: String(params.pageSize ?? 15),
+  });
+  if (params.keyword?.trim()) {
+    qs.set('keyword', params.keyword.trim());
+  }
+  return apiRequest<NearbyPlacesResponse>(`/api/places/nearby?${qs.toString()}`, {
+    method: 'GET',
+  }, token);
+}
+
+export function apiPlaceReviews(
+  poiId: string,
+  shopName?: string,
+  token?: string
+): Promise<PlaceReviewsResponse> {
+  const qs = shopName ? `?shopName=${encodeURIComponent(shopName)}` : '';
+  return apiRequest<PlaceReviewsResponse>(
+    `/api/places/${encodeURIComponent(poiId)}/reviews${qs}`,
+    { method: 'GET' },
     token
   );
 }

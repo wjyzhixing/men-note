@@ -34,6 +34,22 @@ class MenNoteDatabase extends Dexie {
             }
           });
       });
+    this.version(3)
+      .stores({
+        entries: 'id, eatenAt, category, overallScore, revisit, poiId, createdAt, updatedAt',
+        wishes: 'id, visited, poiId, createdAt, updatedAt',
+        meta: 'key',
+      })
+      .upgrade((tx) => {
+        return tx
+          .table('entries')
+          .toCollection()
+          .modify((entry: NoodleEntry) => {
+            if (entry.isPublicReview === undefined) {
+              entry.isPublicReview = true;
+            }
+          });
+      });
   }
 }
 

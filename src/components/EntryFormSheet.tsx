@@ -4,7 +4,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Globe,
   Home,
+  MapPin,
   Plus,
   Sparkles,
   X,
@@ -18,6 +20,7 @@ import {
   STAMPS,
   WEATHER_OPTIONS,
   type CompanionType,
+  type NearbyPlace,
   type NoodleCategory,
   type NoodleEntry,
   type RevisitChoice,
@@ -26,8 +29,9 @@ import {
   type WeatherType,
 } from '../types/noodle';
 import { loadDraft, saveDraft } from '../db/database';
-import { resolveApiUrl } from '../services/api';
+import { apiNearbyPlaces, apiRegeoLocation, resolveApiUrl } from '../services/api';
 import { compressImageFile } from '../utils/image';
+import { formatDistance, getCurrentGpsPosition } from '../utils/location';
 import { BowlRatingInput } from './BowlRatingInput';
 import { CategoryArtIcon, RubberStamp, WeatherArtIcon } from './icons/NoodleIcons';
 
@@ -35,6 +39,10 @@ export interface EntryFormPrefill {
   shopName?: string;
   noodleName?: string;
   note?: string;
+  poiId?: string;
+  shopAddress?: string;
+  shopLat?: number;
+  shopLng?: number;
   fromWishId?: string;
 }
 
@@ -93,6 +101,15 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   const [note, setNote] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [useFilmFilter, setUseFilmFilter] = useState(true);
+  const [poiId, setPoiId] = useState<string | undefined>(undefined);
+  const [shopAddress, setShopAddress] = useState<string | undefined>(undefined);
+  const [shopLat, setShopLat] = useState<number | undefined>(undefined);
+  const [shopLng, setShopLng] = useState<number | undefined>(undefined);
+  const [isPublicReview, setIsPublicReview] = useState(true);
+
+  const [pickingNearby, setPickingNearby] = useState(false);
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [nearbyOptions, setNearbyOptions] = useState<NearbyPlace[]>([]);
 
   const [showDetails, setShowDetails] = useState(true);
   const [compressing, setCompressing] = useState(false);
@@ -128,11 +145,17 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
       setNote(editingEntry.note);
       setPhotos(editingEntry.photos);
       setUseFilmFilter(editingEntry.useFilmFilter);
+      setPoiId(editingEntry.poiId);
+      setShopAddress(editingEntry.shopAddress);
+      setShopLat(editingEntry.shopLat);
+      setShopLng(editingEntry.shopLng);
+      setIsPublicReview(editingEntry.isPublicReview !== false);
+      setPickingNearby(false);
       setShowDetails(true);
       return;
     }
 
-    // Fresh create mode (optionally prefilled from Wish List)
+    // Fresh create mode (optionally prefilled from Wish List or Nearby Place)
     setNoodleName(prefill?.noodleName ?? '');
     setShopName(prefill?.shopName ?? '');
     setIsHomemade(false);
@@ -150,6 +173,12 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setNote(prefill?.note ?? '');
     setPhotos([]);
     setUseFilmFilter(true);
+    setPoiId(prefill?.poiId);
+    setShopAddress(prefill?.shopAddress);
+    setShopLat(prefill?.shopLat);
+    setShopLng(prefill?.shopLng);
+    setIsPublicReview(true);
+    setPickingNearby(false);
     setShowDetails(true);
 
     if (!prefill) {
@@ -289,13 +318,64 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   const toggleHomemade = () => {
     setIsHomemade((prev) => {
       const next = !prev;
-      if (next && (!shopName.trim() || shopName === '')) {
-        setShopName('自家小厨房');
-      } else if (!next && shopName === '自家小厨房') {
+      if (next) {
+        setPoiId(undefined);
+        setShopAddress(undefined);
+        setShopLat(undefined);
+        setShopLng(undefined);
+        setPickingNearby(false);
+        if (!shopName.trim() || shopName === '') {
+          setShopName('自家小厨房');
+        }
+      } else if (shopName === '自家小厨房') {
         setShopName('');
       }
       return next;
     });
+  };
+
+  const handleOpenNearbyPicker = async () => {
+    if (pickingNearby) {
+      setPickingNearby(false);
+      return;
+    }
+    setPickingNearby(true);
+    setNearbyLoading(true);
+    try {
+      let center: { lat: number; lng: number; coordType: 'wgs84' | 'gcj02' };
+      try {
+        const gps = await getCurrentGpsPosition(7000);
+        center = { lat: gps.lat, lng: gps.lng, coordType: 'wgs84' };
+      } catch {
+        const ip = await apiRegeoLocation();
+        center = { lat: ip.lat, lng: ip.lng, coordType: 'gcj02' };
+      }
+      const res = await apiNearbyPlaces({
+        lat: center.lat,
+        lng: center.lng,
+        coordType: center.coordType,
+        keyword: '面馆',
+        mode: 'noodle',
+        radius: 1500,
+        pageSize: 8,
+      });
+      setNearbyOptions(res.places);
+    } catch {
+      setErrorMsg('获取附近面馆失败，你也可以直接手动输入店名');
+      setPickingNearby(false);
+    } finally {
+      setNearbyLoading(false);
+    }
+  };
+
+  const handlePickNearbyShop = (p: NearbyPlace) => {
+    setIsHomemade(false);
+    setShopName(p.title);
+    setPoiId(p.id);
+    setShopAddress(p.address);
+    setShopLat(p.location.lat);
+    setShopLng(p.location.lng);
+    setPickingNearby(false);
   };
 
   const toggleTag = (t: string) => {
@@ -353,6 +433,11 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         note: note.trim(),
         photos,
         useFilmFilter,
+        poiId: isHomemade ? undefined : poiId,
+        shopAddress: isHomemade ? undefined : shopAddress,
+        shopLat: isHomemade ? undefined : shopLat,
+        shopLng: isHomemade ? undefined : shopLng,
+        isPublicReview: isHomemade ? false : isPublicReview,
         isSample: false,
         createdAt: editingEntry?.createdAt ?? now,
         updatedAt: now,
@@ -529,28 +614,105 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between mb-1.5 gap-2">
                 <label className="text-xs font-bold text-[#3B2F2A]">店名 / 地点</label>
-                <button
-                  type="button"
-                  onClick={toggleHomemade}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
-                    isHomemade
-                      ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
-                      : 'bg-[#FAF6F0] text-[#8C7C72] border-[#EAE0D2]'
-                  }`}
-                >
-                  <Home size={11} />
-                  在家自煮
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleOpenNearbyPicker}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                      pickingNearby
+                        ? 'bg-[#FDF0E9] text-[#C65B32] border-[#E47D55]'
+                        : 'bg-[#FAF6F0] text-[#E47D55] border-[#F4C8B3]'
+                    }`}
+                  >
+                    <MapPin size={11} />
+                    选附近面馆
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleHomemade}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition-colors ${
+                      isHomemade
+                        ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                        : 'bg-[#FAF6F0] text-[#8C7C72] border-[#EAE0D2]'
+                    }`}
+                  >
+                    <Home size={11} />
+                    在家自煮
+                  </button>
+                </div>
               </div>
               <input
                 type="text"
                 value={shopName}
-                onChange={(e) => setShopName(e.target.value)}
-                placeholder={isHomemade ? '自家小厨房' : '例如：麺の坊 砦、楼下小面馆…'}
+                onChange={(e) => {
+                  setShopName(e.target.value);
+                  if (poiId) {
+                    setPoiId(undefined);
+                    setShopAddress(undefined);
+                    setShopLat(undefined);
+                    setShopLng(undefined);
+                  }
+                }}
+                placeholder={isHomemade ? '自家小厨房' : '例如：麺の坊 砦、或点右上角选附近面馆…'}
                 className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2.5 text-[16px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
               />
+
+              {shopAddress && !isHomemade && (
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl bg-[#EEF4EE]/75 border border-[#CFE1D0] px-2.5 py-1.5 text-[11px] text-[#4E7552]">
+                  <span className="truncate inline-flex items-center gap-1">
+                    <MapPin size={11} className="shrink-0" />
+                    已关联地址：{shopAddress}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPoiId(undefined);
+                      setShopAddress(undefined);
+                      setShopLat(undefined);
+                      setShopLng(undefined);
+                    }}
+                    aria-label="清除关联地址"
+                    className="shrink-0 p-0.5"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+
+              {pickingNearby && (
+                <div className="mt-2 rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-2.5 space-y-1.5 max-h-48 overflow-y-auto">
+                  {nearbyLoading ? (
+                    <div className="py-3 text-center text-xs text-[#8C7C72]">
+                      正在定位搜索附近 1.5km 面馆…
+                    </div>
+                  ) : nearbyOptions.length === 0 ? (
+                    <div className="py-3 text-center text-xs text-[#8C7C72]">
+                      附近暂未找到面馆，请直接手动输入店名
+                    </div>
+                  ) : (
+                    nearbyOptions.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handlePickNearbyShop(p)}
+                        className="w-full rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-2 text-left flex items-center justify-between gap-2 active:scale-[0.99]"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#3B2F2A] truncate">
+                            {p.title}
+                          </div>
+                          <div className="text-[10.5px] text-[#8C7C72] truncate">{p.address}</div>
+                        </div>
+                        <span className="shrink-0 text-[10.5px] font-mono-receipt text-[#E47D55]">
+                          {formatDistance(p.distance)}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Category Grid */}
@@ -880,6 +1042,38 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                     className="w-full rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3.5 text-[15.5px] leading-relaxed text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55] resize-none"
                   />
                 </div>
+
+                {/* Anonymous Public Review Switch */}
+                {!isHomemade && (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Globe size={15} className="text-[#7F9E82] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#3B2F2A]">
+                          匿名分享评价给附近面友
+                        </div>
+                        <div className="text-[10.5px] text-[#8C7C72]">
+                          脱敏显示昵称首字与评分短评，关闭则仅自己可见
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isPublicReview}
+                      onClick={() => setIsPublicReview((v) => !v)}
+                      className={`w-10 h-5.5 rounded-full p-0.5 transition-colors shrink-0 ${
+                        isPublicReview ? 'bg-[#7F9E82]' : 'bg-[#D9CEC0]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4.5 h-4.5 rounded-full bg-white shadow-xs transition-transform ${
+                          isPublicReview ? 'translate-x-4.5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>

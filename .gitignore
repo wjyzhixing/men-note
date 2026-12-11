@@ -6,6 +6,7 @@ data/
 .dev.vars
 *.log
 *.sql
+!worker/migrations/*.sql
 *.db
 *.db-wal
 *.db-shm

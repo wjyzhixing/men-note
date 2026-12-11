@@ -1,12 +1,15 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Check,
   CheckCircle2,
   Circle,
   Cloud,
+  Copy,
   Download,
   Heart,
   MapPin,
+  Navigation,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -26,15 +29,17 @@ import {
 import { resolveApiUrl } from '../services/api';
 import { computeNoodleStats } from '../utils/stats';
 import { exportBackupToFile, parseBackupFile } from '../utils/backup';
+import { copyToClipboard, getMapNavLinks } from '../utils/location';
 import {
   BowlScoreIcon,
   CategoryArtIcon,
   PaperApronIcon,
 } from '../components/icons/NoodleIcons';
 
-type PavilionSubTab = 'wishes' | 'ranks' | 'stats';
+type ListSubTab = 'wishes' | 'ranks';
 
 interface PavilionPageProps {
+  section: 'lists' | 'profile';
   entries: NoodleEntry[];
   wishes: WishItem[];
   settings: AppSettings;
@@ -54,6 +59,7 @@ interface PavilionPageProps {
 }
 
 export const PavilionPage: React.FC<PavilionPageProps> = ({
+  section,
   entries,
   wishes,
   settings,
@@ -71,7 +77,8 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   onManualSync,
   onShowToast,
 }) => {
-  const [subTab, setSubTab] = useState<PavilionSubTab>('wishes');
+  const [listSubTab, setListSubTab] = useState<ListSubTab>('wishes');
+  const [copiedWishId, setCopiedWishId] = useState<string | null>(null);
   const [showAddWish, setShowAddWish] = useState(false);
   const [wishShop, setWishShop] = useState('');
   const [wishNoodle, setWishNoodle] = useState('');
@@ -128,9 +135,13 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
       <header className="px-4 pt-3 pb-2 safe-top">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="font-serif-jp text-[21px] font-bold text-[#3B2F2A]">我的面食小馆</h1>
+            <h1 className="font-serif-jp text-[21px] font-bold text-[#3B2F2A]">
+              {section === 'lists' ? '面食清单与榜单' : '我的面食小馆'}
+            </h1>
             <p className="text-[11px] text-[#8C7C72] mt-0.5">
-              种草清单 · 私藏红黑榜 · 口味图鉴与备份
+              {section === 'lists'
+                ? '种草想吃的面馆 · 私藏红黑排行榜'
+                : '吃面报告 · 成就印章 · 云端同步与备份'}
             </p>
           </div>
           <div className="paper-card rounded-2xl px-3 py-1.5 text-center">
@@ -141,37 +152,36 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
           </div>
         </div>
 
-        {/* Sub-tab Segmented Control */}
-        <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-2xl bg-[#F2EAE0] p-1 border border-[#EAE0D2]">
-          {(
-            [
-              { id: 'wishes', label: `想吃清单 (${pendingWishes.length})` },
-              { id: 'ranks', label: '红黑榜' },
-              { id: 'stats', label: '图鉴与备份' },
-            ] as { id: PavilionSubTab; label: string }[]
-          ).map((tab) => {
-            const active = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSubTab(tab.id)}
-                className={`rounded-xl py-2 text-xs font-bold transition-all ${
-                  active
-                    ? 'bg-[#FFFDF9] text-[#E47D55] shadow-xs'
-                    : 'text-[#8C7C72]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Sub-tab Segmented Control for Lists */}
+        {section === 'lists' && (
+          <div className="mt-3.5 grid grid-cols-2 gap-1 rounded-2xl bg-[#F2EAE0] p-1 border border-[#EAE0D2]">
+            {(
+              [
+                { id: 'wishes', label: `想吃清单 (${pendingWishes.length})` },
+                { id: 'ranks', label: '私藏红黑榜' },
+              ] as { id: ListSubTab; label: string }[]
+            ).map((tab) => {
+              const active = listSubTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setListSubTab(tab.id)}
+                  className={`rounded-xl py-2 text-xs font-bold transition-all ${
+                    active ? 'bg-[#FFFDF9] text-[#E47D55] shadow-xs' : 'text-[#8C7C72]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </header>
 
       <main className="px-4 mt-3 space-y-4">
         {/* SUB-TAB 1: WISH LIST */}
-        {subTab === 'wishes' && (
+        {section === 'lists' && listSubTab === 'wishes' && (
           <div className="space-y-3.5 animate-fade-up">
             {/* Add Wish Button / Form */}
             {!showAddWish ? (
@@ -293,12 +303,12 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                       </button>
                     </div>
 
-                    {(item.area || item.source) && (
+                    {(item.address || item.area || item.source) && (
                       <div className="flex items-center flex-wrap gap-2 pl-7 text-[11px] text-[#8C7C72]">
-                        {item.area && (
+                        {(item.address || item.area) && (
                           <span className="inline-flex items-center gap-1">
-                            <MapPin size={11} />
-                            {item.area}
+                            <MapPin size={11} className="shrink-0 text-[#E47D55]" />
+                            {item.address || item.area}
                           </span>
                         )}
                         {item.source && (
@@ -313,7 +323,7 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                       <p className="pl-7 text-xs leading-relaxed text-[#6B5B53]">{item.memo}</p>
                     )}
 
-                    <div className="pl-7 pt-1">
+                    <div className="pl-7 pt-1 flex items-center flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => onConvertWishToEntry(item)}
@@ -322,6 +332,43 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                         <Utensils size={12} />
                         我吃到了！去打分 →
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const txt = item.address
+                            ? `${item.shopName}｜${item.address}`
+                            : item.shopName;
+                          if (await copyToClipboard(txt)) {
+                            setCopiedWishId(item.id);
+                            window.setTimeout(() => setCopiedWishId(null), 1500);
+                            onShowToast('已复制店铺信息');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1.5 text-[11px] font-medium text-[#6B5B53] active:scale-95"
+                      >
+                        {copiedWishId === item.id ? <Check size={11} /> : <Copy size={11} />}
+                        {copiedWishId === item.id ? '已复制' : '复制'}
+                      </button>
+
+                      {typeof item.lat === 'number' && typeof item.lng === 'number' && (
+                        <a
+                          href={
+                            getMapNavLinks({
+                              title: item.shopName,
+                              address: item.address,
+                              lat: item.lat,
+                              lng: item.lng,
+                            }).apple
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1.5 text-[11px] font-medium text-[#6B5B53]"
+                        >
+                          <Navigation size={11} className="text-[#E47D55]" />
+                          导航
+                        </a>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -375,7 +422,7 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
         )}
 
         {/* SUB-TAB 2: RED & BLACK RANKINGS */}
-        {subTab === 'ranks' && (
+        {section === 'lists' && listSubTab === 'ranks' && (
           <div className="space-y-4 animate-fade-up">
             {/* Red List */}
             <section className="paper-card rounded-[22px] p-4">
@@ -491,8 +538,8 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
           </div>
         )}
 
-        {/* SUB-TAB 3: STATS, BADGES & BACKUP */}
-        {subTab === 'stats' && (
+        {/* PROFILE TAB: STATS, BADGES & BACKUP */}
+        {section === 'profile' && (
           <div className="space-y-4 animate-fade-up">
             {/* Overview Metrics */}
             <section className="paper-card rounded-[22px] p-4">

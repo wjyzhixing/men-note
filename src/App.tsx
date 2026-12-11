@@ -3,6 +3,7 @@ import {
   EASTER_EGG_MESSAGES,
   type AppSettings,
   type CloudSession,
+  type NearbyPlace,
   type NoodleEntry,
   type SyncStatus,
   type WishItem,
@@ -36,6 +37,7 @@ import { EntryDetailView } from './components/EntryDetailView';
 import { PosterStudioModal } from './components/PosterStudioModal';
 import { CloudAccountModal } from './components/CloudAccountModal';
 import { JournalHome } from './pages/JournalHome';
+import { NearbyPage } from './pages/NearbyPage';
 import { PavilionPage } from './pages/PavilionPage';
 
 function createWishId(): string {
@@ -332,9 +334,52 @@ export const App: React.FC = () => {
       shopName: item.shopName,
       noodleName: item.recommendedNoodle,
       note: item.memo ? `种草笔记：${item.memo}\n` : '',
+      poiId: item.poiId,
+      shopAddress: item.address,
+      shopLat: item.lat,
+      shopLng: item.lng,
       fromWishId: item.id,
     });
     setFormOpen(true);
+  };
+
+  const handleRateNearbyPlace = (place: NearbyPlace) => {
+    setEditingEntry(null);
+    setFormPrefill({
+      shopName: place.title,
+      poiId: place.id,
+      shopAddress: place.address,
+      shopLat: place.location.lat,
+      shopLng: place.location.lng,
+    });
+    setFormOpen(true);
+  };
+
+  const handleAddWishFromPlace = async (place: NearbyPlace) => {
+    const now = Date.now();
+    await saveWish(
+      {
+        id: createWishId(),
+        shopName: place.title,
+        recommendedNoodle: '到店尝尝招牌面',
+        area: place.district || place.city,
+        source: '附近找面发现',
+        poiId: place.id,
+        address: place.address,
+        tel: place.tel,
+        lat: place.location.lat,
+        lng: place.location.lng,
+        visited: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      true
+    );
+    await reloadData();
+    showToast(`已把「${place.title}」收进想吃清单！`);
+    if (cloudSession) {
+      scheduleBackgroundSync();
+    }
   };
 
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
@@ -411,8 +456,19 @@ export const App: React.FC = () => {
           onClearSamples={handleClearSamples}
           onLoadSamples={handleLoadSamples}
         />
+      ) : activeTab === 'nearby' ? (
+        <NearbyPage
+          token={cloudSession?.token}
+          localEntries={entries}
+          wishes={wishes}
+          onRatePlace={handleRateNearbyPlace}
+          onAddWishFromPlace={handleAddWishFromPlace}
+          onSelectLocalEntry={(entry) => setSelectedEntry(entry)}
+          onShowToast={showToast}
+        />
       ) : (
         <PavilionPage
+          section={activeTab === 'lists' ? 'lists' : 'profile'}
           entries={entries}
           wishes={wishes}
           settings={settings}

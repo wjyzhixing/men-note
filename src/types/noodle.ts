@@ -49,6 +49,11 @@ export interface NoodleEntry {
   note: string;
   photos: string[]; // compressed DataURLs or /api/uploads/:id URLs (1~4)
   useFilmFilter: boolean;
+  poiId?: string;
+  shopAddress?: string;
+  shopLat?: number;
+  shopLng?: number;
+  isPublicReview?: boolean;
   isSample?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -63,6 +68,11 @@ export interface WishItem {
   area?: string;
   source?: string;
   memo?: string;
+  poiId?: string;
+  address?: string;
+  tel?: string;
+  lat?: number;
+  lng?: number;
   visited: boolean;
   linkedEntryId?: string;
   isSample?: boolean;
@@ -70,6 +80,77 @@ export interface WishItem {
   updatedAt: number;
   deletedAt?: number;
   dirty?: boolean;
+}
+
+export interface NearbyPlace {
+  id: string;
+  title: string;
+  address: string;
+  tel?: string;
+  category: string;
+  distance: number;
+  location: { lat: number; lng: number };
+  city?: string;
+  district?: string;
+  myStats?: {
+    count: number;
+    avgScore: number;
+    latestScore: number;
+    revisit: RevisitChoice;
+  };
+  communityStats: {
+    reviewCount: number;
+    avgScore: number | null;
+    topTags: string[];
+  };
+}
+
+export interface PlaceReviewItem {
+  id: string;
+  isMine: boolean;
+  authorLabel: string;
+  noodleName: string;
+  category: NoodleCategory;
+  overallScore: number;
+  revisit: RevisitChoice;
+  stamp?: StampId;
+  tags: string[];
+  price?: number;
+  eatenAt: string;
+  note: string;
+  coverPhoto?: string;
+}
+
+export interface PlaceReviewsResponse {
+  summary: {
+    reviewCount: number;
+    avgScore: number | null;
+    revisitMustPercent: number;
+    subScoreAvg: SubScores | null;
+    topTags: { tag: string; count: number }[];
+  };
+  myReviews: PlaceReviewItem[];
+  publicReviews: PlaceReviewItem[];
+}
+
+export interface ResolvedLocation {
+  lat: number;
+  lng: number;
+  city: string;
+  district: string;
+  landmark: string;
+  address: string;
+  source: 'gps' | 'ip' | 'manual';
+}
+
+export interface LocationSuggestion {
+  id: string;
+  title: string;
+  address: string;
+  city: string;
+  district: string;
+  lat: number;
+  lng: number;
 }
 
 export interface CloudUser {

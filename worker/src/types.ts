@@ -2,6 +2,7 @@ export interface WorkerBindings {
   DB: D1Database;
   PHOTOS_BUCKET?: R2Bucket;
   ASSETS?: Fetcher;
+  TENCENT_LBS_KEY?: string;
 }
 
 export interface AuthUser {
@@ -34,6 +35,11 @@ export interface SyncEntryPayload {
   note: string;
   photos: string[];
   useFilmFilter: boolean;
+  poiId?: string;
+  shopAddress?: string;
+  shopLat?: number;
+  shopLng?: number;
+  isPublicReview?: boolean;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number | null;
@@ -46,6 +52,11 @@ export interface SyncWishPayload {
   area?: string;
   source?: string;
   memo?: string;
+  poiId?: string;
+  address?: string;
+  tel?: string;
+  lat?: number;
+  lng?: number;
   visited: boolean;
   linkedEntryId?: string;
   createdAt: number;

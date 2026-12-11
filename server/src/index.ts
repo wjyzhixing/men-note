@@ -37,6 +37,11 @@ interface SyncEntryPayload {
   note: string;
   photos: string[];
   useFilmFilter: boolean;
+  poiId?: string;
+  shopAddress?: string;
+  shopLat?: number;
+  shopLng?: number;
+  isPublicReview?: boolean;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number | null;
@@ -49,6 +54,11 @@ interface SyncWishPayload {
   area?: string;
   source?: string;
   memo?: string;
+  poiId?: string;
+  address?: string;
+  tel?: string;
+  lat?: number;
+  lng?: number;
   visited: boolean;
   linkedEntryId?: string;
   createdAt: number;
@@ -133,6 +143,99 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_wishes_sync ON wishes(user_id, updated_at);
 `);
 
+function ensureColumn(table: string, colName: string, definition: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === colName)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${definition}`);
+  }
+}
+
+ensureColumn('entries', 'poi_id', 'TEXT');
+ensureColumn('entries', 'shop_address', 'TEXT');
+ensureColumn('entries', 'shop_lat', 'REAL');
+ensureColumn('entries', 'shop_lng', 'REAL');
+ensureColumn('entries', 'is_public_review', 'INTEGER NOT NULL DEFAULT 1');
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_entries_poi ON entries(poi_id, is_public_review, deleted_at);
+  CREATE INDEX IF NOT EXISTS idx_entries_shop_public ON entries(shop_name, is_public_review, deleted_at);
+`);
+
+ensureColumn('wishes', 'poi_id', 'TEXT');
+ensureColumn('wishes', 'address', 'TEXT');
+ensureColumn('wishes', 'tel', 'TEXT');
+ensureColumn('wishes', 'lat', 'REAL');
+ensureColumn('wishes', 'lng', 'REAL');
+
+const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
+const LBS_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
+
+function outOfChinaNode(lat: number, lng: number): boolean {
+  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+}
+
+function wgs84ToGcj02Node(lat: number, lng: number): { lat: number; lng: number } {
+  if (outOfChinaNode(lat, lng)) return { lat, lng };
+  const PI = Math.PI;
+  const A = 6378245.0;
+  const EE = 0.00669342162296594323;
+  const x = lng - 105.0;
+  const y = lat - 35.0;
+  let dLat =
+    -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x)) +
+    ((20.0 * Math.sin(6.0 * x * PI) + 20.0 * Math.sin(2.0 * x * PI)) * 2.0) / 3.0 +
+    ((20.0 * Math.sin(y * PI) + 40.0 * Math.sin((y / 3.0) * PI)) * 2.0) / 3.0 +
+    ((160.0 * Math.sin((y / 12.0) * PI) + 320 * Math.sin((y * PI) / 30.0)) * 2.0) / 3.0;
+  let dLng =
+    300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x)) +
+    ((20.0 * Math.sin(6.0 * x * PI) + 20.0 * Math.sin(2.0 * x * PI)) * 2.0) / 3.0 +
+    ((20.0 * Math.sin(x * PI) + 40.0 * Math.sin((x / 3.0) * PI)) * 2.0) / 3.0 +
+    ((150.0 * Math.sin((x / 12.0) * PI) + 300.0 * Math.sin((x / 30.0) * PI)) * 2.0) / 3.0;
+  const radLat = (lat / 180.0) * PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - EE * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / (((A * (1 - EE)) / (magic * sqrtMagic)) * PI);
+  dLng = (dLng * 180.0) / ((A / sqrtMagic) * Math.cos(radLat) * PI);
+  return { lat: Number((lat + dLat).toFixed(6)), lng: Number((lng + dLng).toFixed(6)) };
+}
+
+function maskNicknameNode(nickname: string): string {
+  const chars = Array.from((nickname || '').trim());
+  if (chars.length === 0) return '神秘面友';
+  if (chars.length <= 2) return `${chars[0]}*`;
+  return `${chars[0]}${'*'.repeat(Math.min(2, chars.length - 2))}${chars[chars.length - 1]}`;
+}
+
+async function fetchCachedTencent<T>(url: string, cacheKey?: string, ttlMs = 300_000): Promise<T> {
+  if (cacheKey) {
+    const hit = LBS_CACHE.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) return hit.data as T;
+  }
+  const res = await fetch(url);
+  const data = (await res.json()) as T & { status?: number };
+  if (cacheKey && res.ok && data && data.status === 0) {
+    if (LBS_CACHE.size > 300) LBS_CACHE.clear();
+    LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, data });
+  }
+  return data;
+}
+
+function resolveOptionalUser(authHeader: string | undefined): AuthUser | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const tokenHash = sha256Hex(authHeader.slice(7).trim());
+  const row = db
+    .prepare(
+      `SELECT u.id, u.username, u.nickname, u.created_at, s.expires_at
+       FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`
+    )
+    .get(tokenHash) as
+    | { id: string; username: string; nickname: string; created_at: number; expires_at: number }
+    | undefined;
+  if (!row || row.expires_at < Date.now()) return null;
+  return { id: row.id, username: row.username, nickname: row.nickname, createdAt: row.created_at };
+}
+
 const PBKDF2_ITERATIONS = 100_000;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 90;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -196,9 +299,378 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-node',
-    storage: 'disk', // Displays cleanly in UI; backed by persistent disk /data/uploads + SQLite
+    storage: 'disk',
+    lbsEnabled: Boolean(TENCENT_LBS_KEY),
     disk: DATA_DIR,
     time: Date.now(),
+  });
+});
+
+app.get('/api/places/regeo', async (c) => {
+  if (!TENCENT_LBS_KEY) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+  const latParam = c.req.query('lat');
+  const lngParam = c.req.query('lng');
+  const coordType = (c.req.query('coordType') || 'wgs84').toLowerCase();
+  try {
+    if (latParam && lngParam) {
+      const rawLat = Number(latParam);
+      const rawLng = Number(lngParam);
+      if (Number.isNaN(rawLat) || Number.isNaN(rawLng)) {
+        return c.json({ error: '无效的经纬度坐标' }, 400);
+      }
+      const gcj = coordType === 'gcj02' ? { lat: rawLat, lng: rawLng } : wgs84ToGcj02Node(rawLat, rawLng);
+      const data = await fetchCachedTencent<{
+        status: number;
+        result?: {
+          address?: string;
+          address_component?: { city?: string; district?: string; street?: string };
+          formatted_addresses?: { recommend?: string };
+          address_reference?: { town?: { title?: string }; landmark_l2?: { title?: string } };
+        };
+      }>(
+        `https://apis.map.qq.com/ws/geocoder/v1/?location=${gcj.lat},${gcj.lng}&get_poi=0&key=${encodeURIComponent(TENCENT_LBS_KEY)}`,
+        `regeo:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}`,
+        600_000
+      );
+      const comp = data.result?.address_component;
+      const ref = data.result?.address_reference;
+      const landmark =
+        data.result?.formatted_addresses?.recommend ||
+        ref?.landmark_l2?.title ||
+        ref?.town?.title ||
+        comp?.street ||
+        comp?.district ||
+        '当前定位附近';
+      return c.json({
+        lat: gcj.lat,
+        lng: gcj.lng,
+        city: comp?.city ?? '',
+        district: comp?.district ?? '',
+        landmark,
+        address: data.result?.address ?? landmark,
+        source: 'gps',
+      });
+    }
+
+    const clientIp = c.req.header('X-Forwarded-For')?.split(',')[0]?.trim();
+    const ipParam =
+      clientIp && !clientIp.startsWith('127.') && !clientIp.startsWith('10.') && !clientIp.startsWith('192.168.')
+        ? `ip=${encodeURIComponent(clientIp)}&`
+        : '';
+    const data = await fetchCachedTencent<{
+      status: number;
+      result?: {
+        location?: { lat: number; lng: number };
+        ad_info?: { province?: string; city?: string; district?: string };
+      };
+    }>(`https://apis.map.qq.com/ws/location/v1/ip?${ipParam}key=${encodeURIComponent(TENCENT_LBS_KEY)}`);
+    const loc = data.result?.location;
+    if (data.status !== 0 || !loc || outOfChinaNode(loc.lat, loc.lng)) {
+      return c.json({
+        lat: 39.908823,
+        lng: 116.39747,
+        city: '北京市',
+        district: '东城区',
+        landmark: '北京市（可点此切换商圈）',
+        address: '北京市东城区',
+        source: 'ip',
+      });
+    }
+    const city = data.result?.ad_info?.city || data.result?.ad_info?.province || '';
+    const district = data.result?.ad_info?.district || '';
+    const landmark = [city, district].filter(Boolean).join(' · ') || '当前城市';
+    return c.json({ lat: loc.lat, lng: loc.lng, city, district, landmark, address: landmark, source: 'ip' });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '位置解析失败' }, 502);
+  }
+});
+
+app.get('/api/places/geocode', async (c) => {
+  if (!TENCENT_LBS_KEY) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+  const address = (c.req.query('address') || c.req.query('keyword') || '').trim();
+  const region = (c.req.query('region') || '').trim();
+  if (!address) return c.json({ error: '请输入商圈、地铁站或地名' }, 400);
+  try {
+    const params = new URLSearchParams({ keyword: address, page_size: '8', key: TENCENT_LBS_KEY });
+    if (region) params.set('region', region);
+    const data = await fetchCachedTencent<{
+      status: number;
+      data?: Array<{
+        id: string;
+        title: string;
+        address?: string;
+        city?: string;
+        district?: string;
+        location?: { lat: number; lng: number };
+      }>;
+    }>(`https://apis.map.qq.com/ws/place/v1/suggestion?${params.toString()}`);
+    const items = (data.data ?? [])
+      .filter((d) => d.location && typeof d.location.lat === 'number')
+      .map((d) => ({
+        id: d.id,
+        title: d.title,
+        address: d.address ?? '',
+        city: d.city ?? '',
+        district: d.district ?? '',
+        lat: d.location!.lat,
+        lng: d.location!.lng,
+      }));
+    return c.json({ items });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '商圈搜索失败' }, 502);
+  }
+});
+
+app.get('/api/places/nearby', async (c) => {
+  if (!TENCENT_LBS_KEY) {
+    return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
+  }
+  const rawLat = Number(c.req.query('lat'));
+  const rawLng = Number(c.req.query('lng'));
+  if (Number.isNaN(rawLat) || Number.isNaN(rawLng)) {
+    return c.json({ error: '缺少有效的经纬度坐标' }, 400);
+  }
+  const coordType = (c.req.query('coordType') || 'gcj02').toLowerCase();
+  const gcj = coordType === 'gcj02' ? { lat: rawLat, lng: rawLng } : wgs84ToGcj02Node(rawLat, rawLng);
+  const keyword = (c.req.query('keyword') || '').trim();
+  const mode = c.req.query('mode') === 'all' ? 'all' : 'noodle';
+  const radius = Math.min(10000, Math.max(200, Number(c.req.query('radius') || 2000)));
+  const page = Math.max(1, Math.min(10, Number(c.req.query('page') || 1)));
+  const pageSize = Math.max(1, Math.min(20, Number(c.req.query('pageSize') || 15)));
+
+  try {
+    let url: string;
+    let cacheKey: string;
+    if (mode === 'all' && !keyword) {
+      const params = new URLSearchParams({
+        boundary: `nearby(${gcj.lat},${gcj.lng},${radius},1)`,
+        filter: 'category=美食',
+        page_size: String(pageSize),
+        page_index: String(page),
+        key: TENCENT_LBS_KEY,
+      });
+      url = `https://apis.map.qq.com/ws/place/v1/explore?${params.toString()}`;
+      cacheKey = `explore:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}:${radius}:${page}:${pageSize}`;
+    } else {
+      const kw = keyword || '面馆';
+      const params = new URLSearchParams({
+        keyword: kw,
+        boundary: `nearby(${gcj.lat},${gcj.lng},${radius},1)`,
+        filter: 'category=美食',
+        orderby: '_distance',
+        page_size: String(pageSize),
+        page_index: String(page),
+        key: TENCENT_LBS_KEY,
+      });
+      url = `https://apis.map.qq.com/ws/place/v1/search?${params.toString()}`;
+      cacheKey = `search:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}:${radius}:${page}:${pageSize}:${kw}`;
+    }
+
+    const res = await fetchCachedTencent<{
+      status: number;
+      message?: string;
+      count?: number;
+      data?: Array<{
+        id: string;
+        title: string;
+        address: string;
+        tel?: string;
+        category: string;
+        location: { lat: number; lng: number };
+        _distance?: number;
+        ad_info?: { city?: string; district?: string };
+      }>;
+    }>(url, cacheKey, 300_000);
+
+    if (res.status !== 0) {
+      return c.json({ error: res.message || `腾讯位置服务错误 (${res.status})` }, 502);
+    }
+
+    const pois = res.data ?? [];
+    const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+
+    let matchedRows: Array<Record<string, unknown>> = [];
+    if (pois.length > 0) {
+      const poiIds = pois.map((p) => p.id);
+      const names = Array.from(new Set(pois.map((p) => p.title.trim()).filter(Boolean)));
+      const idPh = poiIds.map(() => '?').join(',');
+      const namePh = names.map(() => '?').join(',');
+      matchedRows = db
+        .prepare(
+          `SELECT user_id, poi_id, shop_name, overall_score, revisit, tags_json, is_public_review, created_at
+           FROM entries
+           WHERE deleted_at IS NULL AND (poi_id IN (${idPh}) OR (poi_id IS NULL AND shop_name IN (${namePh})))
+           ORDER BY created_at DESC`
+        )
+        .all(...poiIds, ...names) as Array<Record<string, unknown>>;
+    }
+
+    const places = pois.map((poi) => {
+      const rows = matchedRows.filter(
+        (r) => String(r.poi_id ?? '') === poi.id || (!r.poi_id && String(r.shop_name).trim() === poi.title.trim())
+      );
+      const pub = rows.filter((r) => Number(r.is_public_review ?? 1) === 1);
+      const tagFreq = new Map<string, number>();
+      let pubSum = 0;
+      for (const r of pub) {
+        pubSum += Number(r.overall_score);
+        try {
+          for (const t of JSON.parse(String(r.tags_json || '[]')) as string[]) {
+            tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const topTags = Array.from(tagFreq.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([t]) => t);
+
+      const mine = currentUser ? rows.filter((r) => String(r.user_id) === currentUser.id) : [];
+      const myStats =
+        mine.length > 0
+          ? {
+              count: mine.length,
+              avgScore: Number(
+                (mine.reduce((acc, r) => acc + Number(r.overall_score), 0) / mine.length).toFixed(1)
+              ),
+              latestScore: Number(mine[0].overall_score),
+              revisit: mine[0].revisit as 'must' | 'maybe' | 'no',
+            }
+          : undefined;
+
+      return {
+        id: poi.id,
+        title: poi.title,
+        address: poi.address,
+        tel: poi.tel || undefined,
+        category: poi.category,
+        distance: Math.round(poi._distance ?? 0),
+        location: poi.location,
+        city: poi.ad_info?.city,
+        district: poi.ad_info?.district,
+        myStats,
+        communityStats: {
+          reviewCount: pub.length,
+          avgScore: pub.length > 0 ? Number((pubSum / pub.length).toFixed(1)) : null,
+          topTags,
+        },
+      };
+    });
+
+    const totalCount = res.count ?? places.length;
+    return c.json({
+      count: totalCount,
+      page,
+      pageSize,
+      hasMore: page * pageSize < totalCount && places.length === pageSize,
+      center: gcj,
+      places,
+    });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '搜索附近面馆失败' }, 502);
+  }
+});
+
+app.get('/api/places/:poiId/reviews', (c) => {
+  const poiId = c.req.param('poiId');
+  const shopName = (c.req.query('shopName') || '').trim();
+  const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+
+  const sql = shopName
+    ? `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
+       WHERE e.deleted_at IS NULL AND (e.poi_id = ? OR (e.poi_id IS NULL AND e.shop_name = ?))
+       ORDER BY e.eaten_at DESC, e.created_at DESC LIMIT 50`
+    : `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
+       WHERE e.deleted_at IS NULL AND e.poi_id = ?
+       ORDER BY e.eaten_at DESC, e.created_at DESC LIMIT 50`;
+
+  const rows = (shopName
+    ? db.prepare(sql).all(poiId, shopName)
+    : db.prepare(sql).all(poiId)) as Array<Record<string, unknown>>;
+
+  const pub = rows.filter((r) => Number(r.is_public_review ?? 1) === 1);
+  const mine = currentUser ? rows.filter((r) => String(r.user_id) === currentUser.id) : [];
+
+  let sum = 0;
+  let mustCount = 0;
+  const subSums = { noodle: 0, soupOrSauce: 0, toppings: 0, vibe: 0, count: 0 };
+  const tagFreq = new Map<string, number>();
+
+  for (const r of pub) {
+    sum += Number(r.overall_score);
+    if (r.revisit === 'must') mustCount += 1;
+    if (r.sub_scores_json) {
+      try {
+        const s = JSON.parse(String(r.sub_scores_json)) as Record<string, number>;
+        if (typeof s.noodle === 'number') {
+          subSums.noodle += s.noodle;
+          subSums.soupOrSauce += s.soupOrSauce ?? 0;
+          subSums.toppings += s.toppings ?? 0;
+          subSums.vibe += s.vibe ?? 0;
+          subSums.count += 1;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      for (const t of JSON.parse(String(r.tags_json || '[]')) as string[]) {
+        tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const fmt = (r: Record<string, unknown>, isMine: boolean) => {
+    const photos = JSON.parse(String(r.photos_json || '[]')) as string[];
+    const tags = JSON.parse(String(r.tags_json || '[]')) as string[];
+    return {
+      id: String(r.id),
+      isMine,
+      authorLabel: isMine ? `${String(r.nickname)}（我）` : maskNicknameNode(String(r.nickname)),
+      noodleName: String(r.noodle_name),
+      category: String(r.category),
+      overallScore: Number(r.overall_score),
+      revisit: r.revisit as 'must' | 'maybe' | 'no',
+      stamp: r.stamp ? String(r.stamp) : undefined,
+      tags,
+      price: r.price !== null && r.price !== undefined ? Number(r.price) : undefined,
+      eatenAt: String(r.eaten_at),
+      note: String(r.note ?? ''),
+      coverPhoto: photos[0] ?? undefined,
+    };
+  };
+
+  return c.json({
+    summary: {
+      reviewCount: pub.length,
+      avgScore: pub.length > 0 ? Number((sum / pub.length).toFixed(1)) : null,
+      revisitMustPercent: pub.length > 0 ? Math.round((mustCount / pub.length) * 100) : 0,
+      subScoreAvg:
+        subSums.count > 0
+          ? {
+              noodle: Number((subSums.noodle / subSums.count).toFixed(1)),
+              soupOrSauce: Number((subSums.soupOrSauce / subSums.count).toFixed(1)),
+              toppings: Number((subSums.toppings / subSums.count).toFixed(1)),
+              vibe: Number((subSums.vibe / subSums.count).toFixed(1)),
+            }
+          : null,
+      topTags: Array.from(tagFreq.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([tag, count]) => ({ tag, count })),
+    },
+    myReviews: mine.map((r) => fmt(r, true)),
+    publicReviews: pub
+      .filter((r) => !currentUser || String(r.user_id) !== currentUser.id)
+      .map((r) => fmt(r, false)),
   });
 });
 
@@ -426,8 +898,9 @@ app.post('/api/sync', requireAuth, async (c) => {
       id, user_id, noodle_name, shop_name, is_homemade, category,
       overall_score, sub_scores_json, revisit, stamp, tags_json,
       price, eaten_at, weather, companion, note, photos_json,
-      use_film_filter, created_at, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      use_film_filter, poi_id, shop_address, shop_lat, shop_lng, is_public_review,
+      created_at, updated_at, deleted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, id) DO UPDATE SET
       noodle_name = excluded.noodle_name,
       shop_name = excluded.shop_name,
@@ -445,6 +918,11 @@ app.post('/api/sync', requireAuth, async (c) => {
       note = excluded.note,
       photos_json = excluded.photos_json,
       use_film_filter = excluded.use_film_filter,
+      poi_id = excluded.poi_id,
+      shop_address = excluded.shop_address,
+      shop_lat = excluded.shop_lat,
+      shop_lng = excluded.shop_lng,
+      is_public_review = excluded.is_public_review,
       updated_at = excluded.updated_at,
       deleted_at = excluded.deleted_at
   `);
@@ -473,6 +951,11 @@ app.post('/api/sync', requireAuth, async (c) => {
       item.note ?? '',
       JSON.stringify(Array.isArray(item.photos) ? item.photos : []),
       item.useFilmFilter ? 1 : 0,
+      item.poiId ?? null,
+      item.shopAddress ?? null,
+      typeof item.shopLat === 'number' ? item.shopLat : null,
+      typeof item.shopLng === 'number' ? item.shopLng : null,
+      item.isPublicReview === false ? 0 : 1,
       Number(item.createdAt ?? item.updatedAt),
       item.updatedAt,
       item.deletedAt ?? null
@@ -485,14 +968,20 @@ app.post('/api/sync', requireAuth, async (c) => {
   const upsertWish = db.prepare(`
     INSERT INTO wishes (
       id, user_id, shop_name, recommended_noodle, area, source,
-      memo, visited, linked_entry_id, created_at, updated_at, deleted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      memo, poi_id, address, tel, lat, lng,
+      visited, linked_entry_id, created_at, updated_at, deleted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, id) DO UPDATE SET
       shop_name = excluded.shop_name,
       recommended_noodle = excluded.recommended_noodle,
       area = excluded.area,
       source = excluded.source,
       memo = excluded.memo,
+      poi_id = excluded.poi_id,
+      address = excluded.address,
+      tel = excluded.tel,
+      lat = excluded.lat,
+      lng = excluded.lng,
       visited = excluded.visited,
       linked_entry_id = excluded.linked_entry_id,
       updated_at = excluded.updated_at,
@@ -512,6 +1001,11 @@ app.post('/api/sync', requireAuth, async (c) => {
       w.area ?? null,
       w.source ?? null,
       w.memo ?? null,
+      w.poiId ?? null,
+      w.address ?? null,
+      w.tel ?? null,
+      typeof w.lat === 'number' ? w.lat : null,
+      typeof w.lng === 'number' ? w.lng : null,
       w.visited ? 1 : 0,
       w.linkedEntryId ?? null,
       Number(w.createdAt ?? w.updatedAt),
@@ -546,6 +1040,11 @@ app.post('/api/sync', requireAuth, async (c) => {
     note: String(r.note ?? ''),
     photos: JSON.parse(String(r.photos_json || '[]')),
     useFilmFilter: Number(r.use_film_filter) === 1,
+    poiId: r.poi_id ? String(r.poi_id) : undefined,
+    shopAddress: r.shop_address ? String(r.shop_address) : undefined,
+    shopLat: r.shop_lat !== null && r.shop_lat !== undefined ? Number(r.shop_lat) : undefined,
+    shopLng: r.shop_lng !== null && r.shop_lng !== undefined ? Number(r.shop_lng) : undefined,
+    isPublicReview: Number(r.is_public_review ?? 1) !== 0,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
     deletedAt: r.deleted_at !== null && r.deleted_at !== undefined ? Number(r.deleted_at) : undefined,
@@ -558,6 +1057,11 @@ app.post('/api/sync', requireAuth, async (c) => {
     area: r.area ? String(r.area) : undefined,
     source: r.source ? String(r.source) : undefined,
     memo: r.memo ? String(r.memo) : undefined,
+    poiId: r.poi_id ? String(r.poi_id) : undefined,
+    address: r.address ? String(r.address) : undefined,
+    tel: r.tel ? String(r.tel) : undefined,
+    lat: r.lat !== null && r.lat !== undefined ? Number(r.lat) : undefined,
+    lng: r.lng !== null && r.lng !== undefined ? Number(r.lng) : undefined,
     visited: Number(r.visited) === 1,
     linkedEntryId: r.linked_entry_id ? String(r.linked_entry_id) : undefined,
     createdAt: Number(r.created_at),

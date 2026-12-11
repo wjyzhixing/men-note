@@ -1,0 +1,561 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookmarkCheck,
+  BookmarkPlus,
+  Check,
+  Copy,
+  MapPin,
+  Navigation,
+  Phone,
+  Share2,
+  Sparkles,
+  Utensils,
+  X,
+} from 'lucide-react';
+import {
+  REVISIT_META,
+  type NearbyPlace,
+  type NoodleEntry,
+  type PlaceReviewItem,
+  type PlaceReviewsResponse,
+  type WishItem,
+} from '../types/noodle';
+import { apiPlaceReviews, resolveApiUrl } from '../services/api';
+import { copyToClipboard, formatDistance, getMapNavLinks } from '../utils/location';
+import { BowlScoreIcon, RubberStamp } from './icons/NoodleIcons';
+
+interface PlaceDetailSheetProps {
+  place: NearbyPlace | null;
+  token?: string;
+  localEntries: NoodleEntry[];
+  wishes: WishItem[];
+  onClose: () => void;
+  onRatePlace: (place: NearbyPlace) => void;
+  onAddWishFromPlace: (place: NearbyPlace) => Promise<void>;
+  onSelectLocalEntry: (entry: NoodleEntry) => void;
+  onShowToast: (msg: string) => void;
+}
+
+export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
+  place,
+  token,
+  localEntries,
+  wishes,
+  onClose,
+  onRatePlace,
+  onAddWishFromPlace,
+  onSelectLocalEntry,
+  onShowToast,
+}) => {
+  const [reviewsData, setReviewsData] = useState<PlaceReviewsResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'name' | 'addr' | 'both' | null>(null);
+  const [addingWish, setAddingWish] = useState(false);
+
+  useEffect(() => {
+    if (!place) return;
+    let cancelled = false;
+    setLoading(true);
+    setReviewsData(null);
+
+    apiPlaceReviews(place.id, place.title, token)
+      .then((res) => {
+        if (!cancelled) setReviewsData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setReviewsData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [place, token]);
+
+  // Blend local IndexedDB entries for this place so offline/unlogged ratings show up immediately
+  const localMatchedEntries = useMemo(() => {
+    if (!place) return [];
+    const targetName = place.title.trim();
+    return localEntries.filter(
+      (e) => !e.isSample && (e.poiId === place.id || e.shopName.trim() === targetName)
+    );
+  }, [place, localEntries]);
+
+  const alreadyInWish = useMemo(() => {
+    if (!place) return false;
+    const targetName = place.title.trim();
+    return wishes.some(
+      (w) => !w.visited && (w.poiId === place.id || w.shopName.trim() === targetName)
+    );
+  }, [place, wishes]);
+
+  // Merge my local entries + remote myReviews without duplicates (must stay above early return for React Hooks rules)
+  const mergedMyReviews: PlaceReviewItem[] = useMemo(() => {
+    if (!place) return [];
+    const map = new Map<string, PlaceReviewItem>();
+    for (const r of reviewsData?.myReviews ?? []) {
+      map.set(r.id, r);
+    }
+    for (const e of localMatchedEntries) {
+      map.set(e.id, {
+        id: e.id,
+        isMine: true,
+        authorLabel: '我的手账记录',
+        noodleName: e.noodleName,
+        category: e.category,
+        overallScore: e.overallScore,
+        revisit: e.revisit,
+        stamp: e.stamp,
+        tags: e.tags,
+        price: e.price,
+        eatenAt: e.eatenAt,
+        note: e.note,
+        coverPhoto: e.photos[0],
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => b.eatenAt.localeCompare(a.eatenAt));
+  }, [place, reviewsData, localMatchedEntries]);
+
+  if (!place) return null;
+
+  const navLinks = getMapNavLinks({
+    title: place.title,
+    address: place.address,
+    lat: place.location.lat,
+    lng: place.location.lng,
+  });
+
+  const handleCopy = async (kind: 'name' | 'addr' | 'both') => {
+    const text =
+      kind === 'name'
+        ? place.title
+        : kind === 'addr'
+          ? place.address || place.title
+          : `${place.title}｜${place.address || place.district || ''}`;
+
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(kind);
+      window.setTimeout(() => setCopiedKey(null), 1600);
+      onShowToast(
+        kind === 'name'
+          ? '已复制店名'
+          : kind === 'addr'
+            ? '已复制店铺地址'
+            : '已复制「店名 + 地址」，快发给饭搭子吧！'
+      );
+    } else {
+      onShowToast('复制失败，请手动长按复制哦');
+    }
+  };
+
+  const handleWish = async () => {
+    if (alreadyInWish || addingWish) return;
+    setAddingWish(true);
+    try {
+      await onAddWishFromPlace(place);
+    } finally {
+      setAddingWish(false);
+    }
+  };
+
+  const publicReviews = reviewsData?.publicReviews ?? [];
+  const allDisplayReviews = [...mergedMyReviews, ...publicReviews];
+
+  // Combined score summary (uses remote community summary if available, else local fallback)
+  const displayReviewCount =
+    reviewsData?.summary.reviewCount && reviewsData.summary.reviewCount >= allDisplayReviews.length
+      ? reviewsData.summary.reviewCount
+      : allDisplayReviews.length;
+
+  const displayAvgScore =
+    reviewsData?.summary.avgScore !== null && reviewsData?.summary.avgScore !== undefined
+      ? reviewsData.summary.avgScore
+      : allDisplayReviews.length > 0
+        ? Number(
+            (
+              allDisplayReviews.reduce((acc, r) => acc + r.overallScore, 0) /
+              allDisplayReviews.length
+            ).toFixed(1)
+          )
+        : null;
+
+  const shortCategory = place.category.includes(':')
+    ? place.category.split(':').pop()
+    : place.category;
+
+  return (
+    <div
+      className="fixed inset-0 z-[58] flex items-end justify-center bg-[#3B2F2A]/45 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${place.title} 探店详情`}
+    >
+      <div className="animate-sheet-up relative flex flex-col w-full max-w-[440px] max-h-[90dvh] rounded-t-[28px] bg-[#FAF6F0] border-t border-[#EAE0D2] overflow-hidden shadow-2xl">
+        {/* Header */}
+        <header className="shrink-0 flex items-center justify-between px-5 py-3.5 bg-[#FFFDF9]/95 border-b border-[#EAE0D2]">
+          <div className="flex items-center gap-2 min-w-0">
+            <MapPin size={17} className="text-[#E47D55] shrink-0" />
+            <span className="font-serif-jp text-[15px] font-bold text-[#3B2F2A] truncate">
+              店铺探店档案
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭店铺详情"
+            className="w-8 h-8 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] flex items-center justify-center text-[#6B5B53]"
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 space-y-4">
+          {/* Shop Info Card */}
+          <section className="paper-card rounded-[22px] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="font-serif-jp text-[19px] font-bold text-[#3B2F2A] leading-snug">
+                  {place.title}
+                </h2>
+                <div className="mt-1.5 flex items-center flex-wrap gap-1.5 text-[11px]">
+                  <span className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-0.5 font-semibold text-[#C65B32]">
+                    距你 {formatDistance(place.distance)}
+                  </span>
+                  {shortCategory && (
+                    <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-0.5 text-[#6B5B53]">
+                      {shortCategory}
+                    </span>
+                  )}
+                  {place.district && (
+                    <span className="text-[#8C7C72]">{place.district}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-2 paper-dashed text-xs text-[#6B5B53]">
+              <div className="flex items-start gap-2">
+                <MapPin size={14} className="text-[#E47D55] shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{place.address || '暂无详细门牌地址'}</span>
+              </div>
+              {place.tel && (
+                <a
+                  href={`tel:${place.tel.split(';')[0].trim()}`}
+                  className="inline-flex items-center gap-2 text-[#4E7552] font-medium hover:underline"
+                >
+                  <Phone size={13} className="shrink-0" />
+                  <span>{place.tel.split(';')[0].trim()}（点击拨号问排队）</span>
+                </a>
+              )}
+            </div>
+
+            {/* 1-Tap Copy Bar */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleCopy('name')}
+                className={`rounded-xl py-2 px-2 text-[11.5px] font-semibold border flex items-center justify-center gap-1 transition-all active:scale-95 ${
+                  copiedKey === 'name'
+                    ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                    : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                }`}
+              >
+                {copiedKey === 'name' ? <Check size={13} /> : <Copy size={12} />}
+                <span>{copiedKey === 'name' ? '已复制' : '复制店名'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleCopy('addr')}
+                className={`rounded-xl py-2 px-2 text-[11.5px] font-semibold border flex items-center justify-center gap-1 transition-all active:scale-95 ${
+                  copiedKey === 'addr'
+                    ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                    : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                }`}
+              >
+                {copiedKey === 'addr' ? <Check size={13} /> : <Copy size={12} />}
+                <span>{copiedKey === 'addr' ? '已复制' : '复制地址'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleCopy('both')}
+                className={`rounded-xl py-2 px-2 text-[11.5px] font-semibold border flex items-center justify-center gap-1 transition-all active:scale-95 ${
+                  copiedKey === 'both'
+                    ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                    : 'bg-[#FDF0E9] text-[#C65B32] border-[#F4C8B3]'
+                }`}
+              >
+                {copiedKey === 'both' ? <Check size={13} /> : <Share2 size={12} />}
+                <span>{copiedKey === 'both' ? '已复制' : '店名+地址'}</span>
+              </button>
+            </div>
+
+            {/* External Map Navigation Row */}
+            <div className="flex items-center gap-1.5 pt-1 text-[11px]">
+              <span className="text-[#8C7C72] inline-flex items-center gap-1 shrink-0">
+                <Navigation size={11} />
+                去导航：
+              </span>
+              <a
+                href={navLinks.apple}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[#6B5B53] font-medium"
+              >
+                苹果地图
+              </a>
+              <a
+                href={navLinks.amap}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[#6B5B53] font-medium"
+              >
+                高德地图
+              </a>
+              <a
+                href={navLinks.tencent}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[#6B5B53] font-medium"
+              >
+                腾讯地图
+              </a>
+            </div>
+          </section>
+
+          {/* Rating Summary & Community Reviews */}
+          <section className="paper-card rounded-[22px] p-4 space-y-3.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Sparkles size={15} className="text-[#E47D55]" />
+                <h3 className="font-serif-jp text-[15px] font-bold text-[#3B2F2A]">
+                  面友评分与评价
+                </h3>
+              </div>
+              <span className="text-[11px] text-[#8C7C72]">
+                {displayReviewCount > 0 ? `共 ${displayReviewCount} 条记录` : '待首位试吃官'}
+              </span>
+            </div>
+
+            {displayAvgScore !== null ? (
+              <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((i) => {
+                        const fill: 'full' | 'half' | 'empty' =
+                          displayAvgScore >= i
+                            ? 'full'
+                            : displayAvgScore >= i - 0.5
+                              ? 'half'
+                              : 'empty';
+                        return <BowlScoreIcon key={i} fill={fill} size={22} />;
+                      })}
+                    </div>
+                    {reviewsData && reviewsData.summary.reviewCount > 0 && (
+                      <p className="mt-1 text-[11px] text-[#6B5B53]">
+                        {reviewsData.summary.revisitMustPercent}% 的面友表示还会二刷
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    <span className="font-hand text-3xl font-bold text-[#E47D55] leading-none tabular-nums">
+                      {displayAvgScore.toFixed(1)}
+                    </span>
+                    <span className="block text-[10px] text-[#8C7C72]">/ 5.0 分</span>
+                  </div>
+                </div>
+
+                {reviewsData?.summary.subScoreAvg && (
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 pt-2 paper-dashed text-[11px]">
+                    {(
+                      [
+                        ['面条', reviewsData.summary.subScoreAvg.noodle],
+                        ['汤酱', reviewsData.summary.subScoreAvg.soupOrSauce],
+                        ['配菜', reviewsData.summary.subScoreAvg.toppings],
+                        ['氛围', reviewsData.summary.subScoreAvg.vibe],
+                      ] as [string, number][]
+                    ).map(([label, val]) => (
+                      <div key={label} className="flex items-center gap-2">
+                        <span className="text-[#8C7C72] w-8">{label}</span>
+                        <div className="flex-1 h-1.5 rounded-full bg-[#EAE0D2] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#E47D55]"
+                            style={{ width: `${(val / 5) * 100}%` }}
+                          />
+                        </div>
+                        <span className="font-mono-receipt text-[#E47D55] font-semibold w-6 text-right">
+                          {val.toFixed(1)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {reviewsData && reviewsData.summary.topTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {reviewsData.summary.topTags.map((t) => (
+                      <span
+                        key={t.tag}
+                        className="rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-0.5 text-[11px] text-[#6B5B53]"
+                      >
+                        #{t.tag} <span className="text-[#E47D55]">{t.count}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#FAF6F0] border border-dashed border-[#DFD2C0] py-6 px-4 text-center">
+                <p className="text-xs font-medium text-[#6B5B53]">
+                  还没有面友记录过这家店呢
+                </p>
+                <p className="mt-1 text-[11px] text-[#8C7C72]">
+                  吃完点下面「去打分」，成为第一位探店试吃官吧～
+                </p>
+              </div>
+            )}
+
+            {/* Reviews List */}
+            {loading ? (
+              <div className="py-4 text-center text-xs text-[#8C7C72]">正在加载面友评价…</div>
+            ) : (
+              allDisplayReviews.length > 0 && (
+                <div className="space-y-2.5">
+                  {allDisplayReviews.map((rev) => {
+                    const revMeta = REVISIT_META[rev.revisit] ?? REVISIT_META.must;
+                    const localEntry = rev.isMine
+                      ? localMatchedEntries.find((e) => e.id === rev.id)
+                      : undefined;
+                    return (
+                      <div
+                        key={rev.id}
+                        onClick={() => {
+                          if (localEntry) {
+                            onClose();
+                            onSelectLocalEntry(localEntry);
+                          }
+                        }}
+                        className={`rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 space-y-2 ${
+                          localEntry ? 'cursor-pointer active:scale-[0.99] transition-transform' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                rev.isMine
+                                  ? 'bg-[#FDF0E9] text-[#E47D55]'
+                                  : 'bg-[#FFFDF9] border border-[#EAE0D2] text-[#6B5B53]'
+                              }`}
+                            >
+                              {rev.authorLabel}
+                            </span>
+                            <span className="text-[11px] font-mono-receipt text-[#8C7C72]">
+                              {rev.eatenAt}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <BowlScoreIcon fill="full" size={14} />
+                            <span className="font-hand text-lg font-bold text-[#E47D55] leading-none">
+                              {rev.overallScore.toFixed(1)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span className="font-serif-jp text-xs font-bold text-[#3B2F2A]">
+                                {rev.noodleName}
+                              </span>
+                              <span
+                                className="rounded-full px-1.5 py-0.5 text-[10px] font-medium border"
+                                style={{
+                                  backgroundColor: revMeta.badgeBg,
+                                  color: revMeta.badgeText,
+                                  borderColor: revMeta.border,
+                                }}
+                              >
+                                {revMeta.label}
+                              </span>
+                              {rev.price !== undefined && rev.price > 0 && (
+                                <span className="text-[10.5px] font-mono-receipt text-[#8C7C72]">
+                                  ¥{rev.price}
+                                </span>
+                              )}
+                            </div>
+                            {rev.note && (
+                              <p className="mt-1.5 text-xs leading-relaxed text-[#5A4B43]">
+                                {rev.note}
+                              </p>
+                            )}
+                          </div>
+                          {rev.coverPhoto && (
+                            <img
+                              src={resolveApiUrl(rev.coverPhoto)}
+                              alt={rev.noodleName}
+                              className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#EAE0D2]"
+                            />
+                          )}
+                        </div>
+
+                        {(rev.stamp || rev.tags.length > 0) && (
+                          <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
+                            {rev.stamp && <RubberStamp stampId={rev.stamp} size="sm" />}
+                            {rev.tags.slice(0, 3).map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-md bg-[#FFFDF9] border border-[#EAE0D2] px-1.5 py-0.5 text-[10px] text-[#8C7C72]"
+                              >
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </section>
+        </div>
+
+        {/* Sticky Footer CTA */}
+        <footer className="shrink-0 px-4 pt-2.5 pb-4 bg-[#FFFDF9]/95 border-t border-[#EAE0D2] safe-bottom flex items-center gap-2.5">
+          <button
+            type="button"
+            disabled={alreadyInWish || addingWish}
+            onClick={handleWish}
+            className={`shrink-0 rounded-2xl px-4 py-3 text-xs font-bold border inline-flex items-center gap-1.5 transition-all active:scale-95 ${
+              alreadyInWish
+                ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+            }`}
+          >
+            {alreadyInWish ? <BookmarkCheck size={15} /> : <BookmarkPlus size={15} />}
+            <span>{alreadyInWish ? '已在清单' : '想吃'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onRatePlace(place);
+            }}
+            className="flex-1 rounded-2xl bg-[#E47D55] py-3 text-sm font-bold text-[#FFFDF9] shadow-[0_6px_16px_rgba(228,125,85,0.34)] inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+          >
+            <Utensils size={16} />
+            <span>我吃过 · 记一碗打分</span>
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+};
