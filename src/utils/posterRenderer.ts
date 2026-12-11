@@ -12,7 +12,7 @@ import {
 import { loadImage } from './image';
 import { resolveApiUrl } from '../services/api';
 
-const SERIF_FONT = "'Hiragino Mincho ProN', 'Songti SC', 'STSong', Georgia, serif";
+const SERIF_FONT = "'HappyZcool-2016', 'Yuanti SC', 'Hiragino Maru Gothic ProN', 'YouYuan', 'PingFang SC', sans-serif";
 const SANS_FONT = "'Hiragino Maru Gothic ProN', 'PingFang SC', 'Hiragino Sans GB', -apple-system, sans-serif";
 const MONO_FONT = "ui-monospace, 'SF Mono', 'Menlo', 'Courier New', monospace";
 

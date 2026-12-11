@@ -72,7 +72,9 @@ body {
 }
 
 .font-serif-jp {
-  font-family: 'Hiragino Mincho ProN', 'Songti SC', 'STSong', Georgia, serif;
+  font-family: 'HappyZcool-2016', 'Yuanti SC', 'STYuanti-SC-Regular', 'Hiragino Maru Gothic ProN', 'YouYuan', 'PingFang SC', sans-serif;
+  font-synthesis-weight: none;
+  letter-spacing: 0.02em;
 }
 
 .font-hand {

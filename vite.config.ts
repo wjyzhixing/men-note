@@ -54,6 +54,20 @@ export default defineConfig({
               },
             },
           },
+          {
+            urlPattern: /^https:\/\/fontsapi\.zeoseven\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'cute-chinese-font-cache',
+              expiration: {
+                maxEntries: 80,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
         ],
       },
     }),
