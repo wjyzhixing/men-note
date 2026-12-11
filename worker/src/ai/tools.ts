@@ -1,9 +1,12 @@
 import {
   aggregatePlaceStatsFromD1,
   matchAmapPoi,
+  matchBaiduPoi,
   queryAmapNearby,
+  queryBaiduNearby,
   queryTencentNearby,
   type AmapV5Poi,
+  type BaiduV3Poi,
   type PlaceStatsAggregation,
   type TencentPoiItem,
 } from '../places';
@@ -400,6 +403,51 @@ export async function toolEnrichAmapDetails(
 }
 
 /**
+ * Tool 3b: enrich_baidu_details
+ * Runs up to 2 planned keywords concurrently on Baidu Enterprise Place v3 with 1.3s hard timeout.
+ */
+export async function toolEnrichBaiduDetails(
+  baiduAk: string | undefined,
+  opts: {
+    lat: number;
+    lng: number;
+    keywords: string[];
+    mode: 'noodle' | 'all';
+    radius: number;
+  }
+): Promise<BaiduV3Poi[]> {
+  if (!baiduAk) return [];
+  const kws =
+    opts.mode === 'all' && opts.keywords.length === 0
+      ? ['']
+      : Array.from(new Set(opts.keywords.map((k) => k.trim()).filter(Boolean))).slice(0, 2);
+  if (kws.length === 0) kws.push('面馆');
+
+  const settled = await Promise.allSettled(
+    kws.map((kw) =>
+      queryBaiduNearby(baiduAk, {
+        lat: opts.lat,
+        lng: opts.lng,
+        keyword: kw,
+        mode: opts.mode,
+        radius: opts.radius,
+        page: 1,
+        timeoutMs: 1300,
+      })
+    )
+  );
+
+  const map = new Map<string, BaiduV3Poi>();
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') continue;
+    for (const p of res.value.pois) {
+      if (p.uid && !map.has(p.uid)) map.set(p.uid, p);
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
  * Tool 4: query_community_reviews
  */
 export async function toolQueryCommunityReviews(
@@ -417,6 +465,7 @@ export async function toolQueryCommunityReviews(
 export function toolFilterAndScoreCandidates(
   pois: TencentPoiItem[],
   amapPois: AmapV5Poi[],
+  baiduPois: BaiduV3Poi[],
   statsMap: Map<string, PlaceStatsAggregation>,
   taste: ResolvedTasteProfile,
   plan: AiSearchPlan,
@@ -450,6 +499,10 @@ export function toolFilterAndScoreCandidates(
       amapPois.length > 0
         ? matchAmapPoi(poi.title, poi.location.lat, poi.location.lng, amapPois)
         : null;
+    const baidu =
+      baiduPois.length > 0
+        ? matchBaiduPoi(poi.title, poi.location.lat, poi.location.lng, baiduPois)
+        : null;
 
     const place: HydratedNearbyPlace = {
       id: poi.id,
@@ -464,9 +517,10 @@ export function toolFilterAndScoreCandidates(
       myStats: stats.myStats,
       communityStats: stats.communityStats,
       amap: amap ?? undefined,
+      baidu: baidu ?? undefined,
     };
 
-    const openStatus = parseOpenStatus(amap?.openTime || amap?.openTimeWeek, opts.localTime);
+    const openStatus = parseOpenStatus(amap?.openTime || amap?.openTimeWeek || baidu?.openTime, opts.localTime);
     const wishHit =
       taste.wishByPoiId.get(poi.id) ?? (normTitle ? taste.wishByNormName.get(normTitle) : undefined);
     const inWishList = Boolean(wishHit);
@@ -476,6 +530,12 @@ export function toolFilterAndScoreCandidates(
     let score = 50;
     if (amap?.rating) {
       score += (amap.rating - 3.5) * 14; // 4.5 -> +14, 2.5 -> -14
+    }
+    if (baidu?.rating) {
+      score += (baidu.rating - 3.5) * (amap?.rating ? 7 : 12);
+    }
+    if (baidu?.commentNum && baidu.commentNum >= 20) {
+      score += Math.min(6, Math.log10(baidu.commentNum) * 2.2);
     }
     if (stats.communityStats.avgScore !== null) {
       score += (stats.communityStats.avgScore - 3.5) * 12;
@@ -489,9 +549,10 @@ export function toolFilterAndScoreCandidates(
     else if (openStatus === 'closing_soon') score += 2;
     else if (openStatus === 'closed') score -= plan.mustBeOpenNow ? 26 : 10;
 
-    if (plan.maxPrice && amap?.cost) {
-      if (amap.cost <= plan.maxPrice) score += 10;
-      else if (amap.cost <= plan.maxPrice * 1.25) score -= 4;
+    const effectiveCost = amap?.cost ?? baidu?.cost ?? null;
+    if (plan.maxPrice && effectiveCost) {
+      if (effectiveCost <= plan.maxPrice) score += 10;
+      else if (effectiveCost <= plan.maxPrice * 1.25) score -= 4;
       else score -= 18;
     }
 

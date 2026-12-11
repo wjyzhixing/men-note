@@ -61,7 +61,11 @@ function createDestinationPinHtml(title: string): string {
 
 function createShopPinHtml(place: NearbyPlace, selected: boolean): string {
   const score =
-    place.myStats?.avgScore ?? place.communityStats.avgScore ?? place.amap?.rating ?? null;
+    place.myStats?.avgScore ??
+    place.communityStats.avgScore ??
+    place.amap?.rating ??
+    place.baidu?.rating ??
+    null;
   const scoreLabel = score ? `${score.toFixed(1)}★` : '';
   const shortName = place.title.replace(/\(.*?\)|（.*?）/g, '').trim();
   const displayTitle = shortName.length > 8 ? `${shortName.slice(0, 8)}…` : shortName;

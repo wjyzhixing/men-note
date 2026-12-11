@@ -1,4 +1,4 @@
-import type { ExternalAmapInfo, PlaceStatsAggregation } from '../places';
+import type { ExternalAmapInfo, ExternalBaiduInfo, PlaceStatsAggregation } from '../places';
 
 export type AiOpenStatus = 'open' | 'closing_soon' | 'closed' | 'unknown';
 
@@ -80,6 +80,7 @@ export interface HydratedNearbyPlace {
   myStats?: PlaceStatsAggregation['myStats'];
   communityStats: PlaceStatsAggregation['communityStats'];
   amap?: ExternalAmapInfo;
+  baidu?: ExternalBaiduInfo;
 }
 
 export interface AiCandidateShop {

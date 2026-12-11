@@ -214,10 +214,17 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
               lng: p.location.lng,
             })),
           })
-            .then(({ matched }) => {
-              if (!matched || Object.keys(matched).length === 0) return;
+            .then(({ matched, baiduMatched }) => {
+              const hasAmap = Boolean(matched && Object.keys(matched).length > 0);
+              const hasBaidu = Boolean(baiduMatched && Object.keys(baiduMatched).length > 0);
+              if (!hasAmap && !hasBaidu) return;
               setPlaces((prev) =>
-                prev.map((p) => (matched[p.id] && !p.amap ? { ...p, amap: matched[p.id] } : p))
+                prev.map((p) => {
+                  const nextAmap = matched?.[p.id] && !p.amap ? matched[p.id] : p.amap;
+                  const nextBaidu = baiduMatched?.[p.id] && !p.baidu ? baiduMatched[p.id] : p.baidu;
+                  if (nextAmap === p.amap && nextBaidu === p.baidu) return p;
+                  return { ...p, amap: nextAmap, baidu: nextBaidu };
+                })
               );
             })
             .catch(() => undefined);
@@ -282,8 +289,10 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
 
     if (sortBy === 'score') {
       return [...mapped].sort((a, b) => {
-        const scoreA = a.communityStats.avgScore ?? a.myStats?.avgScore ?? a.amap?.rating ?? -1;
-        const scoreB = b.communityStats.avgScore ?? b.myStats?.avgScore ?? b.amap?.rating ?? -1;
+        const scoreA =
+          a.communityStats.avgScore ?? a.myStats?.avgScore ?? a.amap?.rating ?? a.baidu?.rating ?? -1;
+        const scoreB =
+          b.communityStats.avgScore ?? b.myStats?.avgScore ?? b.amap?.rating ?? b.baidu?.rating ?? -1;
         if (scoreB !== scoreA) return scoreB - scoreA;
         return a.distance - b.distance;
       });
@@ -735,17 +744,22 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
                           {mapSelectedPlace.amap?.rating && (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFFBF0] border border-[#F2E2B6] px-2 py-0.5 font-bold text-[#B37C14]">
                               <Star size={10} className="fill-[#E2AC44] text-[#E2AC44]" />
-                              {mapSelectedPlace.amap.rating.toFixed(1)}
+                              高德 {mapSelectedPlace.amap.rating.toFixed(1)}
                             </span>
                           )}
-                          {mapSelectedPlace.amap?.cost && (
+                          {mapSelectedPlace.baidu?.rating && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#F1F6FC] border border-[#C9DDF2] px-2 py-0.5 font-bold text-[#2F6396]">
+                              百度 {mapSelectedPlace.baidu.rating.toFixed(1)}
+                            </span>
+                          )}
+                          {(mapSelectedPlace.amap?.cost ?? mapSelectedPlace.baidu?.cost) && (
                             <span className="text-[#7D6D63] font-mono-receipt">
-                              ¥{mapSelectedPlace.amap.cost}/人
+                              ¥{mapSelectedPlace.amap?.cost ?? mapSelectedPlace.baidu?.cost}/人
                             </span>
                           )}
-                          {mapSelectedPlace.amap?.openTime && (
+                          {(mapSelectedPlace.amap?.openTime || mapSelectedPlace.baidu?.openTime) && (
                             <span className="text-[#8C7C72] truncate">
-                              {mapSelectedPlace.amap.openTime}
+                              {mapSelectedPlace.amap?.openTime || mapSelectedPlace.baidu?.openTime}
                             </span>
                           )}
                         </div>
@@ -807,12 +821,19 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
               const bothCopied = copiedIdKey === `${place.id}:both`;
               const thumbUrl = place.amap?.photos?.[0];
               const mergedTags = Array.from(
-                new Set([...(place.communityStats.topTags ?? []), ...(place.amap?.tags ?? [])])
+                new Set([
+                  ...(place.communityStats.topTags ?? []),
+                  ...(place.amap?.tags ?? []),
+                  ...(place.baidu?.tags ?? []),
+                ])
               ).slice(0, 2);
               const hasAnyRating =
                 Boolean(place.myStats) ||
                 (place.communityStats.reviewCount > 0 && place.communityStats.avgScore !== null) ||
-                Boolean(place.amap?.rating);
+                Boolean(place.amap?.rating) ||
+                Boolean(place.baidu?.rating);
+              const displayCost = place.amap?.cost ?? place.baidu?.cost ?? null;
+              const displayOpenTime = place.amap?.openTime || place.baidu?.openTime;
 
               return (
                 <article
@@ -856,9 +877,20 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
                             </span>
                           )}
 
-                          {place.amap?.cost && (
+                          {place.baidu?.rating && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F1F6FC] border border-[#C9DDF2] px-2 py-0.5 text-[11px] font-bold text-[#2F6396]">
+                              百度 {place.baidu.rating.toFixed(1)}
+                              {place.baidu.commentNum ? (
+                                <span className="font-normal opacity-80">
+                                  ({place.baidu.commentNum}评)
+                                </span>
+                              ) : null}
+                            </span>
+                          )}
+
+                          {displayCost && (
                             <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
-                              人均 ¥{place.amap.cost}
+                              人均 ¥{displayCost}
                             </span>
                           )}
 
@@ -885,12 +917,12 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
                           )}
                         </div>
 
-                        {(place.amap?.openTime || mergedTags.length > 0) && (
+                        {(displayOpenTime || mergedTags.length > 0) && (
                           <div className="mt-1.5 flex items-center flex-wrap gap-1.5 text-[10.5px] text-[#8C7C72]">
-                            {place.amap?.openTime && (
+                            {displayOpenTime && (
                               <span className="inline-flex items-center gap-1 text-[#7D6D63]">
                                 <Clock size={10} className="text-[#B5A79D]" />
-                                {place.amap.openTime}
+                                {displayOpenTime}
                               </span>
                             )}
                             {mergedTags.map((tag) => (

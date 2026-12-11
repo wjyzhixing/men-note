@@ -9,6 +9,7 @@ import {
 import {
   getTimeContextLabel,
   toolEnrichAmapDetails,
+  toolEnrichBaiduDetails,
   toolFilterAndScoreCandidates,
   toolGetLiveWeather,
   toolGetUserTasteProfile,
@@ -108,7 +109,13 @@ function buildFallbackPick(cand: AiCandidateShop, idx: number, plan: AiSearchPla
   const parts: string[] = [];
   parts.push(`距你约 ${place.distance < 1000 ? `${place.distance}m` : `${(place.distance / 1000).toFixed(1)}km`}`);
   if (place.amap?.rating) parts.push(`高德 ${place.amap.rating.toFixed(1)} 分`);
-  if (place.amap?.cost) parts.push(`人均约 ¥${place.amap.cost}`);
+  if (place.baidu?.rating) {
+    parts.push(
+      `百度 ${place.baidu.rating.toFixed(1)} 分${place.baidu.commentNum ? `（${place.baidu.commentNum}评）` : ''}`
+    );
+  }
+  const refCost = place.amap?.cost ?? place.baidu?.cost;
+  if (refCost) parts.push(`人均约 ¥${refCost}`);
   if (openStatus === 'open' && place.amap?.openTime) parts.push(`营业中（${place.amap.openTime}）`);
   else if (openStatus === 'closed' && place.amap?.openTime) parts.push(`注意营业时间 ${place.amap.openTime}`);
   if (inWishList) parts.push('刚好就在你的想吃清单里');
@@ -230,13 +237,14 @@ export async function runAiRecommendWorkflow(
 
   // --- STAGE 2: Parallel Deterministic Tool Runner ---
   const kwLabel = plan.searchKeywords.length > 0 ? plan.searchKeywords.join(' / ') : '附近美食';
+  const baiduAk = env.BAIDU_ENABLED === '1' ? env.BAIDU_LBS_AK : undefined;
   emit({
     event: 'stage',
     data: { step: 'searching', label: `正在搜附近「${kwLabel}」并核对高德评分与营业时间…` },
   });
   const tToolsStart = Date.now();
 
-  let [tencentPois, amapPois] = await Promise.all([
+  let [tencentPois, amapPois, baiduPois] = await Promise.all([
     toolSearchNearbyShops(env.TENCENT_LBS_KEY, {
       lat: req.location.lat,
       lng: req.location.lng,
@@ -251,12 +259,19 @@ export async function runAiRecommendWorkflow(
       mode: plan.mode,
       radius: plan.radius,
     }),
+    toolEnrichBaiduDetails(baiduAk, {
+      lat: req.location.lat,
+      lng: req.location.lng,
+      keywords: plan.searchKeywords,
+      mode: plan.mode,
+      radius: plan.radius,
+    }),
   ]);
 
   // Automatic fallback widen if niche keywords returned fewer than 3 shops
   if (tencentPois.length < 3 && plan.mode === 'noodle') {
     const widenRadius = Math.max(plan.radius, 3000);
-    const [extraTencent, extraAmap] = await Promise.all([
+    const [extraTencent, extraAmap, extraBaidu] = await Promise.all([
       toolSearchNearbyShops(env.TENCENT_LBS_KEY, {
         lat: req.location.lat,
         lng: req.location.lng,
@@ -265,6 +280,13 @@ export async function runAiRecommendWorkflow(
         radius: widenRadius,
       }),
       toolEnrichAmapDetails(env.AMAP_WEB_KEY, {
+        lat: req.location.lat,
+        lng: req.location.lng,
+        keywords: ['面馆'],
+        mode: 'noodle',
+        radius: widenRadius,
+      }),
+      toolEnrichBaiduDetails(baiduAk, {
         lat: req.location.lat,
         lng: req.location.lng,
         keywords: ['面馆'],
@@ -286,10 +308,17 @@ export async function runAiRecommendWorkflow(
         existingAmap.add(a.id);
       }
     }
+    const existingBaidu = new Set(baiduPois.map((b) => b.uid));
+    for (const b of extraBaidu) {
+      if (b.uid && !existingBaidu.has(b.uid)) {
+        baiduPois.push(b);
+        existingBaidu.add(b.uid);
+      }
+    }
   }
 
   const statsMap = await toolQueryCommunityReviews(env.DB, tencentPois, userId);
-  const candidates = toolFilterAndScoreCandidates(tencentPois, amapPois, statsMap, taste, plan, {
+  const candidates = toolFilterAndScoreCandidates(tencentPois, amapPois, baiduPois, statsMap, taste, plan, {
     localTime: req.localTime,
     excludePoiIds: req.excludePoiIds,
   });
@@ -333,10 +362,18 @@ export async function runAiRecommendWorkflow(
     distanceM: c.place.distance,
     category: c.place.category.split(':').pop() || c.place.category,
     amapRating: c.place.amap?.rating ?? null,
-    costYuan: c.place.amap?.cost ?? null,
-    openTime: c.place.amap?.openTime ?? null,
+    baiduRating: c.place.baidu?.rating ?? null,
+    baiduComments: c.place.baidu?.commentNum ?? null,
+    costYuan: c.place.amap?.cost ?? c.place.baidu?.cost ?? null,
+    openTime: c.place.amap?.openTime ?? c.place.baidu?.openTime ?? null,
     openStatus: c.openStatus,
-    tags: Array.from(new Set([...(c.place.amap?.tags ?? []), ...c.place.communityStats.topTags])).slice(0, 4),
+    tags: Array.from(
+      new Set([
+        ...(c.place.amap?.tags ?? []),
+        ...(c.place.baidu?.tags ?? []),
+        ...c.place.communityStats.topTags,
+      ])
+    ).slice(0, 4),
     myScore: c.place.myStats?.avgScore ?? null,
     communityScore: c.place.communityStats.avgScore,
     communityReviews: c.place.communityStats.reviewCount,

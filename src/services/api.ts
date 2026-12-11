@@ -1,6 +1,7 @@
 import type {
   CloudUser,
   ExternalAmapInfo,
+  ExternalBaiduInfo,
   LocationSuggestion,
   MapClientConfig,
   NearbyPlace,
@@ -216,8 +217,14 @@ export function apiEnrichNearbyAmap(params: {
   radius?: number;
   page?: number;
   items: Array<{ id: string; title: string; lat: number; lng: number }>;
-}): Promise<{ matched: Record<string, ExternalAmapInfo> }> {
-  return apiRequest<{ matched: Record<string, ExternalAmapInfo> }>('/api/places/amap-enrich', {
+}): Promise<{
+  matched: Record<string, ExternalAmapInfo>;
+  baiduMatched?: Record<string, ExternalBaiduInfo>;
+}> {
+  return apiRequest<{
+    matched: Record<string, ExternalAmapInfo>;
+    baiduMatched?: Record<string, ExternalBaiduInfo>;
+  }>('/api/places/amap-enrich', {
     method: 'POST',
     body: JSON.stringify(params),
   });
@@ -230,13 +237,15 @@ export function apiPlaceReviews(
     lat?: number;
     lng?: number;
     needAmap?: boolean;
+    needBaidu?: boolean;
   },
   token?: string
 ): Promise<PlaceReviewsResponse> {
   const qs = new URLSearchParams();
   if (options?.shopName) qs.set('shopName', options.shopName);
-  if (options?.needAmap && options.lat !== undefined && options.lng !== undefined) {
-    qs.set('needAmap', '1');
+  if ((options?.needAmap || options?.needBaidu) && options.lat !== undefined && options.lng !== undefined) {
+    if (options.needAmap) qs.set('needAmap', '1');
+    if (options.needBaidu) qs.set('needBaidu', '1');
     qs.set('lat', String(options.lat));
     qs.set('lng', String(options.lng));
   }

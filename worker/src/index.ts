@@ -12,8 +12,11 @@ import {
   aggregatePlaceStatsFromD1,
   maskNickname,
   matchAmapPoi,
+  matchBaiduPoi,
   queryAmapNearby,
   queryAmapSingleShop,
+  queryBaiduNearby,
+  queryBaiduSingleShop,
   queryPlaceRoute,
   queryTencentIpLocation,
   queryTencentNearby,
@@ -59,6 +62,7 @@ app.get('/api/health', (c) => {
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
     amapEnabled: Boolean(c.env.AMAP_WEB_KEY),
+    baiduEnabled: c.env.BAIDU_ENABLED === '1' && Boolean(c.env.BAIDU_LBS_AK),
     mapEnabled: Boolean(c.env.AMAP_JS_KEY && c.env.AMAP_JS_SECURITY_CODE),
     aiEnabled: Boolean((c.env.AI_BASE_URL && c.env.AI_API_KEY) || c.env.AI),
     time: Date.now(),
@@ -227,8 +231,10 @@ app.get('/api/places/nearby', async (c) => {
     const tStart = Date.now();
     let tencentMs = 0;
     let amapMs = 0;
+    let baiduMs = 0;
 
-    const [searchRes, amapRes, resolvedAuth] = await Promise.all([
+    const baiduActive = c.env.BAIDU_ENABLED === '1' && Boolean(c.env.BAIDU_LBS_AK);
+    const [searchRes, amapRes, baiduRes, resolvedAuth] = await Promise.all([
       queryTencentNearby(key, {
         lat: gcj.lat,
         lng: gcj.lng,
@@ -255,9 +261,24 @@ app.get('/api/places/nearby', async (c) => {
             return r;
           })
         : Promise.resolve({ pois: [], timedOut: false }),
+      baiduActive && c.env.BAIDU_LBS_AK
+        ? queryBaiduNearby(c.env.BAIDU_LBS_AK, {
+            lat: gcj.lat,
+            lng: gcj.lng,
+            keyword,
+            mode,
+            radius,
+            page,
+            timeoutMs: 1300,
+          }).then((r) => {
+            baiduMs = Date.now() - tStart;
+            return r;
+          })
+        : Promise.resolve({ pois: [], timedOut: false }),
       resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null),
     ]);
     const amapPois = amapRes.pois;
+    const baiduPois = baiduRes.pois;
 
     const tD1 = Date.now();
     const statsMap = await aggregatePlaceStatsFromD1(
@@ -269,7 +290,7 @@ app.get('/api/places/nearby', async (c) => {
     const totalMs = Date.now() - tStart;
     c.header(
       'Server-Timing',
-      `tencent;dur=${tencentMs}, amap;dur=${amapMs};desc="pois=${amapPois.length}${amapRes.timedOut ? ',pending' : ''}", d1;dur=${d1Ms}, total;dur=${totalMs}`
+      `tencent;dur=${tencentMs}, amap;dur=${amapMs};desc="pois=${amapPois.length}${amapRes.timedOut ? ',pending' : ''}"${baiduActive ? `, baidu;dur=${baiduMs};desc="pois=${baiduPois.length}"` : ''}, d1;dur=${d1Ms}, total;dur=${totalMs}`
     );
 
     const places = searchRes.items.map((poi) => {
@@ -279,6 +300,10 @@ app.get('/api/places/nearby', async (c) => {
       const amap =
         amapPois.length > 0
           ? matchAmapPoi(poi.title, poi.location.lat, poi.location.lng, amapPois)
+          : null;
+      const baidu =
+        baiduPois.length > 0
+          ? matchBaiduPoi(poi.title, poi.location.lat, poi.location.lng, baiduPois)
           : null;
       return {
         id: poi.id,
@@ -293,6 +318,7 @@ app.get('/api/places/nearby', async (c) => {
         myStats: stats.myStats,
         communityStats: stats.communityStats,
         amap: amap ?? undefined,
+        baidu: baidu ?? undefined,
       };
     });
 
@@ -302,7 +328,10 @@ app.get('/api/places/nearby', async (c) => {
       pageSize,
       hasMore: page * pageSize < searchRes.count && places.length === pageSize,
       center: gcj,
-      amapPending: Boolean(c.env.AMAP_WEB_KEY && amapRes.timedOut && places.length > 0),
+      amapPending: Boolean(
+        ((c.env.AMAP_WEB_KEY && amapRes.timedOut) || (baiduActive && baiduRes.timedOut)) &&
+          places.length > 0
+      ),
       places,
     });
   } catch (err) {
@@ -313,10 +342,11 @@ app.get('/api/places/nearby', async (c) => {
   }
 });
 
-// Background hydration endpoint when initial nearby Amap fetch timed out at 1.3s
+// Background hydration endpoint when initial nearby Amap/Baidu fetch timed out at 1.3s
 app.post('/api/places/amap-enrich', async (c) => {
-  if (!c.env.AMAP_WEB_KEY) {
-    return c.json({ matched: {} });
+  const baiduActive = c.env.BAIDU_ENABLED === '1' && Boolean(c.env.BAIDU_LBS_AK);
+  if (!c.env.AMAP_WEB_KEY && !baiduActive) {
+    return c.json({ matched: {}, baiduMatched: {} });
   }
   const body = await c.req
     .json<{
@@ -331,27 +361,37 @@ app.post('/api/places/amap-enrich', async (c) => {
     .catch(() => null);
 
   if (!body || !Number.isFinite(body.lat) || !Number.isFinite(body.lng) || !Array.isArray(body.items)) {
-    return c.json({ matched: {} });
+    return c.json({ matched: {}, baiduMatched: {} });
   }
 
-  const { pois } = await queryAmapNearby(c.env.AMAP_WEB_KEY, {
+  const common = {
     lat: body.lat,
     lng: body.lng,
     keyword: (body.keyword || '').trim(),
-    mode: body.mode === 'all' ? 'all' : 'noodle',
+    mode: (body.mode === 'all' ? 'all' : 'noodle') as 'noodle' | 'all',
     radius: Math.min(10000, Math.max(200, Number(body.radius || 2000))),
     page: Math.max(1, Math.min(10, Number(body.page || 1))),
     timeoutMs: 2500,
-  });
+  };
+
+  const [amapRes, baiduRes] = await Promise.all([
+    c.env.AMAP_WEB_KEY ? queryAmapNearby(c.env.AMAP_WEB_KEY, common) : Promise.resolve({ pois: [], timedOut: false }),
+    baiduActive && c.env.BAIDU_LBS_AK ? queryBaiduNearby(c.env.BAIDU_LBS_AK, common) : Promise.resolve({ pois: [], timedOut: false }),
+  ]);
 
   const matched: Record<string, ReturnType<typeof matchAmapPoi>> = {};
-  if (pois.length > 0) {
-    for (const item of body.items.slice(0, 25)) {
-      const m = matchAmapPoi(item.title, item.lat, item.lng, pois);
+  const baiduMatched: Record<string, ReturnType<typeof matchBaiduPoi>> = {};
+  for (const item of body.items.slice(0, 25)) {
+    if (amapRes.pois.length > 0) {
+      const m = matchAmapPoi(item.title, item.lat, item.lng, amapRes.pois);
       if (m) matched[item.id] = m;
     }
+    if (baiduRes.pois.length > 0) {
+      const b = matchBaiduPoi(item.title, item.lat, item.lng, baiduRes.pois);
+      if (b) baiduMatched[item.id] = b;
+    }
   }
-  return c.json({ matched });
+  return c.json({ matched, baiduMatched });
 });
 
 // Multi-modal LBS Route Planning (walking / bicycling / transit / driving)
@@ -506,13 +546,18 @@ app.get('/api/places/:poiId/reviews', async (c) => {
   const poiId = c.req.param('poiId');
   const shopName = (c.req.query('shopName') || '').trim();
   const needAmap = c.req.query('needAmap') === '1';
+  const needBaidu = c.req.query('needBaidu') === '1';
   const qLat = Number(c.req.query('lat'));
   const qLng = Number(c.req.query('lng'));
 
-  const [resolvedAuth, amapFallback] = await Promise.all([
+  const baiduActive = c.env.BAIDU_ENABLED === '1' && Boolean(c.env.BAIDU_LBS_AK);
+  const [resolvedAuth, amapFallback, baiduFallback] = await Promise.all([
     resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null),
     needAmap && c.env.AMAP_WEB_KEY && shopName && Number.isFinite(qLat) && Number.isFinite(qLng)
       ? queryAmapSingleShop(c.env.AMAP_WEB_KEY, { lat: qLat, lng: qLng, shopName })
+      : Promise.resolve(null),
+    baiduActive && needBaidu && c.env.BAIDU_LBS_AK && shopName && Number.isFinite(qLat) && Number.isFinite(qLng)
+      ? queryBaiduSingleShop(c.env.BAIDU_LBS_AK, { lat: qLat, lng: qLng, shopName })
       : Promise.resolve(null),
   ]);
   const currentUserId = resolvedAuth?.user.id;
@@ -652,6 +697,7 @@ app.get('/api/places/:poiId/reviews', async (c) => {
       .filter((r) => !currentUserId || r.user_id !== currentUserId)
       .map((r) => formatReview(r, false)),
     amap: amapFallback ?? undefined,
+    baidu: baiduFallback ?? undefined,
   });
 });
 

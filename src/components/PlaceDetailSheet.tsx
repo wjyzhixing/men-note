@@ -147,6 +147,9 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   if (!place) return null;
 
   const amapInfo = place.amap ?? reviewsData?.amap ?? null;
+  const baiduInfo = place.baidu ?? reviewsData?.baidu ?? null;
+  const refCost = amapInfo?.cost ?? baiduInfo?.cost ?? null;
+  const refOpenTime = amapInfo?.openTimeWeek || amapInfo?.openTime || baiduInfo?.openTime;
 
   const navLinks = getMapNavLinks({
     title: place.title,
@@ -159,6 +162,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     title: place.title,
     city: place.city,
     amapId: amapInfo?.amapId,
+    baiduDetailUrl: baiduInfo?.detailUrl,
     lat: place.location.lat,
     lng: place.location.lng,
   });
@@ -296,10 +300,10 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 <MapPin size={14} className="text-[#E47D55] shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{place.address || '暂无详细门牌地址'}</span>
               </div>
-              {(amapInfo?.openTimeWeek || amapInfo?.openTime) && (
+              {refOpenTime && (
                 <div className="flex items-start gap-2 text-[#6B5B53]">
                   <Clock size={13} className="text-[#E2AC44] shrink-0 mt-0.5" />
-                  <span>营业时间：{amapInfo.openTimeWeek || amapInfo.openTime}</span>
+                  <span>营业时间：{refOpenTime}</span>
                 </div>
               )}
               {place.tel && (
@@ -368,7 +372,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             </div>
 
             {/* External Map Navigation Row */}
-            <div className="flex items-center gap-1.5 pt-1 text-[11px]">
+            <div className="flex items-center flex-wrap gap-1.5 pt-1 text-[11px]">
               <span className="text-[#8C7C72] inline-flex items-center gap-1 shrink-0">
                 <Navigation size={11} />
                 外部语音导航：
@@ -424,30 +428,32 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   多平台口碑参考
                 </h3>
               </div>
-              {amapInfo?.cost && (
+              {refCost && (
                 <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2.5 py-0.5 text-[11px] font-semibold text-[#6B5B53] font-mono-receipt">
-                  高德参考人均 ¥{amapInfo.cost}
+                  参考人均 ¥{refCost}
                 </span>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className={`grid gap-2.5 ${baiduInfo?.rating ? 'grid-cols-3' : 'grid-cols-2'}`}>
               {/* Amap Score Tile */}
               <div className="rounded-2xl bg-[#FFFBF0] border border-[#F2E2B6] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-[#9E6E16]">高德地图评分</span>
-                  <Star size={12} className="text-[#E2AC44] fill-[#E2AC44]" />
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-[#9E6E16] truncate">
+                    {baiduInfo?.rating ? '高德地图' : '高德地图评分'}
+                  </span>
+                  <Star size={12} className="text-[#E2AC44] fill-[#E2AC44] shrink-0" />
                 </div>
                 {amapInfo?.rating ? (
                   <div className="mt-1.5 flex items-baseline gap-1">
-                    <span className="font-hand text-[28px] font-bold text-[#C28612] leading-none tabular-nums">
+                    <span className="font-hand text-[26px] font-bold text-[#C28612] leading-none tabular-nums">
                       {amapInfo.rating.toFixed(1)}
                     </span>
-                    <span className="text-[11px] text-[#9E6E16]/80">/ 5.0</span>
+                    <span className="text-[10.5px] text-[#9E6E16]/80">/ 5.0</span>
                   </div>
                 ) : (
                   <div className="mt-2 text-xs font-medium text-[#A8988C]">
-                    {loading ? '匹配高德评分中…' : '暂无高德评分'}
+                    {loading ? '匹配中…' : '暂无高德评分'}
                   </div>
                 )}
                 <p className="mt-1 text-[10.5px] text-[#8C7C72] truncate">
@@ -459,18 +465,43 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 </p>
               </div>
 
+              {/* Baidu Score Tile (only displayed when domestic backend returns Baidu data) */}
+              {baiduInfo?.rating && (
+                <div className="rounded-2xl bg-[#F2F7FC] border border-[#C9DDF2] p-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold text-[#2F6396] truncate">百度地图</span>
+                    <Star size={12} className="text-[#4B87C2] fill-[#4B87C2] shrink-0" />
+                  </div>
+                  <div className="mt-1.5 flex items-baseline gap-1">
+                    <span className="font-hand text-[26px] font-bold text-[#2B6399] leading-none tabular-nums">
+                      {baiduInfo.rating.toFixed(1)}
+                    </span>
+                    <span className="text-[10.5px] text-[#2F6396]/80">/ 5.0</span>
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-[#697E92] truncate">
+                    {baiduInfo.commentNum
+                      ? `${baiduInfo.commentNum} 条评价`
+                      : baiduInfo.cost
+                        ? `参考人均 ¥${baiduInfo.cost}`
+                        : '综合口碑'}
+                  </p>
+                </div>
+              )}
+
               {/* MenNote Community Score Tile */}
               <div className="rounded-2xl bg-[#FDF7F2] border border-[#F4D8C7] p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-[#C65B32]">麺と私 · 面友分</span>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-[#C65B32] truncate">
+                    {baiduInfo?.rating ? '麺と私' : '麺と私 · 面友分'}
+                  </span>
                   <BowlScoreIcon fill="full" size={14} />
                 </div>
                 {displayAvgScore !== null ? (
                   <div className="mt-1.5 flex items-baseline gap-1">
-                    <span className="font-hand text-[28px] font-bold text-[#E47D55] leading-none tabular-nums">
+                    <span className="font-hand text-[26px] font-bold text-[#E47D55] leading-none tabular-nums">
                       {displayAvgScore.toFixed(1)}
                     </span>
-                    <span className="text-[11px] text-[#C65B32]/80">/ 5.0</span>
+                    <span className="text-[10.5px] text-[#C65B32]/80">/ 5.0</span>
                   </div>
                 ) : (
                   <div className="mt-2 text-xs font-medium text-[#A8988C]">待首位面友打分</div>
@@ -525,6 +556,20 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   <span>高德看门店详情</span>
                   <ExternalLink size={12} className="shrink-0 opacity-75" />
                 </a>
+                {baiduInfo && (
+                  <a
+                    href={reviewLinks.baiduDetail}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="col-span-2 rounded-xl bg-[#F2F7FC] border border-[#C9DDF2] px-3 py-2 text-[11.5px] font-semibold text-[#2F6396] flex items-center justify-between active:scale-95 transition-transform"
+                  >
+                    <span>
+                      百度地图看详情与评价
+                      {baiduInfo.commentNum ? `（${baiduInfo.commentNum} 条评论）` : ''}
+                    </span>
+                    <ExternalLink size={12} className="shrink-0 opacity-75" />
+                  </a>
+                )}
               </div>
               <p className="text-[10.5px] text-[#9A8B81] leading-relaxed">
                 第三方逐条文字评论受平台权限限制无法直接抓取，点上方可一键直达原平台看真实评价与实拍。

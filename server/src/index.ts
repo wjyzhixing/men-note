@@ -168,6 +168,8 @@ ensureColumn('wishes', 'lng', 'REAL');
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
 const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
+const BAIDU_LBS_AK = process.env.BAIDU_LBS_AK || '';
+const BAIDU_ENABLED = process.env.BAIDU_ENABLED === '1' && Boolean(BAIDU_LBS_AK);
 const AMAP_JS_KEY = process.env.AMAP_JS_KEY || '';
 const AMAP_JS_SECURITY_CODE = process.env.AMAP_JS_SECURITY_CODE || '';
 const AI_BASE_URL = process.env.AI_BASE_URL || '';
@@ -357,6 +359,112 @@ async function queryAmapNode(params: URLSearchParams, cacheKey: string, ttlMs = 
   return [];
 }
 
+interface NodeBaiduExternal {
+  baiduUid: string;
+  rating: number | null;
+  commentNum: number | null;
+  cost: number | null;
+  openTime?: string;
+  tags: string[];
+  detailUrl?: string;
+}
+
+interface NodeBaiduPoi {
+  uid: string;
+  name: string;
+  location?: { lat?: number; lng?: number };
+  detail_info?: {
+    tag?: string;
+    price?: string;
+    shop_hours?: string;
+    overall_rating?: string;
+    comment_num?: string;
+    detail_url?: string;
+  };
+}
+
+function matchBaiduPoiNode(
+  title: string,
+  lat: number,
+  lng: number,
+  baiduPois: NodeBaiduPoi[]
+): NodeBaiduExternal | null {
+  const aCore = normalizeCoreTitleNode(title);
+  if (!aCore || baiduPois.length === 0) return null;
+  let best: { poi: NodeBaiduPoi; score: number } | null = null;
+  for (const cand of baiduPois) {
+    const bCore = normalizeCoreTitleNode(cand.name);
+    if (!bCore) continue;
+    let sim = 0;
+    if (aCore === bCore) sim = 0.95;
+    else if (aCore.length >= 2 && bCore.length >= 2 && (aCore.includes(bCore) || bCore.includes(aCore))) sim = 0.85;
+    else {
+      const aSet = new Set(Array.from(aCore));
+      const bSet = new Set(Array.from(bCore));
+      let inter = 0;
+      for (const ch of aSet) if (bSet.has(ch)) inter += 1;
+      sim = inter / Math.max(aSet.size, bSet.size);
+    }
+    if (sim < 0.55) continue;
+    const cLat = Number(cand.location?.lat);
+    const cLng = Number(cand.location?.lng);
+    const dist = Number.isFinite(cLat) && Number.isFinite(cLng) ? haversineNode(lat, lng, cLat, cLng) : 9999;
+    if (dist > 300) continue;
+    const score = sim + Math.max(0, 1 - dist / 300) * 0.25;
+    if (!best || score > best.score) best = { poi: cand, score };
+  }
+  if (!best) return null;
+  const d = best.poi.detail_info ?? {};
+  const ratingNum = d.overall_rating ? Number(d.overall_rating) : NaN;
+  const commentNum = d.comment_num ? Number(d.comment_num) : NaN;
+  const costNum = d.price ? Number(d.price) : NaN;
+  const tags = Array.from(
+    new Set(
+      (d.tag || '')
+        .split(/[;；,，\s]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0 && t !== '美食' && t.length <= 12)
+    )
+  ).slice(0, 3);
+  const rawUrl = (d.detail_url || '').trim();
+  return {
+    baiduUid: best.poi.uid,
+    rating: Number.isFinite(ratingNum) && ratingNum > 0 ? Number(ratingNum.toFixed(1)) : null,
+    commentNum: Number.isFinite(commentNum) && commentNum > 0 ? Math.round(commentNum) : null,
+    cost: Number.isFinite(costNum) && costNum > 0 ? Math.round(costNum) : null,
+    openTime: d.shop_hours?.trim() || undefined,
+    tags,
+    detailUrl: rawUrl
+      ? rawUrl.replace(/^http:\/\//i, 'https://')
+      : `https://api.map.baidu.com/place/detail?uid=${encodeURIComponent(best.poi.uid)}&output=html&source=men_note`,
+  };
+}
+
+async function queryBaiduNode(
+  params: URLSearchParams,
+  cacheKey: string,
+  ttlMs = 600_000
+): Promise<NodeBaiduPoi[]> {
+  if (!BAIDU_ENABLED) return [];
+  const hit = LBS_CACHE.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) return hit.data as NodeBaiduPoi[];
+  params.set('ak', BAIDU_LBS_AK);
+  const qs = params.toString().replace(/location=([^&]+)/, (m) => m.replace(/%2C/gi, ','));
+  const url = `https://api.map.baidu.com/place/v3/around?${qs}`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(1800) });
+    const data = (await res.json()) as { status?: number; results?: NodeBaiduPoi[] };
+    if (res.ok && data.status === 0 && Array.isArray(data.results)) {
+      if (LBS_CACHE.size > 300) LBS_CACHE.clear();
+      LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: data.results });
+      return data.results;
+    }
+  } catch {
+    // ignore timeout
+  }
+  return [];
+}
+
 function resolveOptionalUser(authHeader: string | undefined): AuthUser | null {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const tokenHash = sha256Hex(authHeader.slice(7).trim());
@@ -439,6 +547,7 @@ app.get('/api/health', (c) => {
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
     amapEnabled: Boolean(AMAP_WEB_KEY),
+    baiduEnabled: BAIDU_ENABLED,
     mapEnabled: Boolean(AMAP_JS_KEY && AMAP_JS_SECURITY_CODE),
     aiEnabled: Boolean(AI_BASE_URL && AI_API_KEY),
     disk: DATA_DIR,
@@ -906,8 +1015,23 @@ app.get('/api/places/nearby', async (c) => {
       amapParams.set('keywords', keyword || '面馆');
     }
     const amapCacheKey = `amap:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}:${radius}:${page}:${mode === 'all' && !keyword ? '_all_' : keyword || '面馆'}`;
+    const baiduQueryWord = mode === 'all' && !keyword ? '美食' : keyword || '面馆';
+    const baiduParams = new URLSearchParams({
+      query: baiduQueryWord,
+      tag: '美食',
+      location: `${gcj.lat.toFixed(6)},${gcj.lng.toFixed(6)}`,
+      radius: String(Math.min(10000, Math.max(500, radius))),
+      coord_type: '2',
+      ret_coordtype: 'gcj02ll',
+      scope: '2',
+      filter: 'sort_name:distance|sort_rule:1',
+      page_size: '20',
+      page_num: String(Math.max(0, page - 1)),
+      output: 'json',
+    });
+    const baiduCacheKey = `baidu:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}:${radius}:${page}:${baiduQueryWord}`;
 
-    const [res, amapPois] = await Promise.all([
+    const [res, amapPois, baiduPois] = await Promise.all([
       fetchCachedTencent<{
         status: number;
         message?: string;
@@ -924,6 +1048,7 @@ app.get('/api/places/nearby', async (c) => {
         }>;
       }>(url, cacheKey, 300_000),
       queryAmapNode(amapParams, amapCacheKey, 300_000),
+      queryBaiduNode(baiduParams, baiduCacheKey, 300_000),
     ]);
 
     if (res.status !== 0) {
@@ -988,6 +1113,10 @@ app.get('/api/places/nearby', async (c) => {
         amapPois.length > 0
           ? matchAmapPoiNode(poi.title, poi.location.lat, poi.location.lng, amapPois)
           : null;
+      const baidu =
+        baiduPois.length > 0
+          ? matchBaiduPoiNode(poi.title, poi.location.lat, poi.location.lng, baiduPois)
+          : null;
 
       return {
         id: poi.id,
@@ -1006,6 +1135,7 @@ app.get('/api/places/nearby', async (c) => {
           topTags,
         },
         amap: amap ?? undefined,
+        baidu: baidu ?? undefined,
       };
     });
 

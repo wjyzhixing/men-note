@@ -599,9 +599,15 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
                                   高德 {place.amap.rating.toFixed(1)}
                                 </span>
                               )}
-                              {place.amap?.cost && (
+                              {place.baidu?.rating && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#F1F6FC] border border-[#C9DDF2] px-2 py-0.5 text-[10.5px] font-bold text-[#2F6396]">
+                                  百度 {place.baidu.rating.toFixed(1)}
+                                  {place.baidu.commentNum ? `(${place.baidu.commentNum}评)` : ''}
+                                </span>
+                              )}
+                              {(place.amap?.cost ?? place.baidu?.cost) && (
                                 <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
-                                  人均 ¥{place.amap.cost}
+                                  人均 ¥{place.amap?.cost ?? place.baidu?.cost}
                                 </span>
                               )}
                               {place.myStats && (

@@ -93,6 +93,16 @@ export interface ExternalAmapInfo {
   photos: string[];
 }
 
+export interface ExternalBaiduInfo {
+  baiduUid: string;
+  rating: number | null;
+  commentNum: number | null;
+  cost: number | null;
+  openTime?: string;
+  tags: string[];
+  detailUrl?: string;
+}
+
 export interface NearbyPlace {
   id: string;
   title: string;
@@ -115,6 +125,7 @@ export interface NearbyPlace {
     topTags: string[];
   };
   amap?: ExternalAmapInfo;
+  baidu?: ExternalBaiduInfo;
 }
 
 export interface PlaceReviewItem {
@@ -144,6 +155,7 @@ export interface PlaceReviewsResponse {
   myReviews: PlaceReviewItem[];
   publicReviews: PlaceReviewItem[];
   amap?: ExternalAmapInfo;
+  baidu?: ExternalBaiduInfo;
 }
 
 export interface ResolvedLocation {

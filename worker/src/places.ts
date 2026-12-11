@@ -52,6 +52,28 @@ export function wgs84ToGcj02(lat: number, lng: number): { lat: number; lng: numb
   };
 }
 
+const X_PI = (PI * 3000.0) / 180.0;
+
+export function gcj02ToBd09(lat: number, lng: number): { lat: number; lng: number } {
+  const z = Math.sqrt(lng * lng + lat * lat) + 0.00002 * Math.sin(lat * X_PI);
+  const theta = Math.atan2(lat, lng) + 0.000003 * Math.cos(lng * X_PI);
+  return {
+    lat: Number((z * Math.sin(theta) + 0.006).toFixed(6)),
+    lng: Number((z * Math.cos(theta) + 0.0065).toFixed(6)),
+  };
+}
+
+export function bd09ToGcj02(lat: number, lng: number): { lat: number; lng: number } {
+  const x = lng - 0.0065;
+  const y = lat - 0.006;
+  const z = Math.sqrt(x * x + y * y) - 0.00002 * Math.sin(y * X_PI);
+  const theta = Math.atan2(y, x) - 0.000003 * Math.cos(x * X_PI);
+  return {
+    lat: Number((z * Math.sin(theta)).toFixed(6)),
+    lng: Number((z * Math.cos(theta)).toFixed(6)),
+  };
+}
+
 export function maskNickname(nickname: string): string {
   const chars = Array.from((nickname || '').trim());
   if (chars.length === 0) return '神秘面友';
@@ -682,6 +704,204 @@ export function matchAmapPoi(
   }
 
   return best ? parseAmapExternal(best.poi) : null;
+}
+
+// --- v3.3 Baidu Enterprise LBS v3 Enrichment (Rating, Comment Count, Price, Hours, Detail Link) ---
+
+export interface ExternalBaiduInfo {
+  baiduUid: string;
+  rating: number | null;
+  commentNum: number | null;
+  cost: number | null;
+  openTime?: string;
+  tags: string[];
+  detailUrl?: string;
+}
+
+export interface BaiduV3Poi {
+  uid: string;
+  name: string;
+  location?: { lat?: number; lng?: number };
+  address?: string;
+  detail_info?: {
+    tag?: string;
+    price?: string;
+    shop_hours?: string;
+    overall_rating?: string;
+    comment_num?: string;
+    detail_url?: string;
+  };
+}
+
+function parseBaiduExternal(poi: BaiduV3Poi): ExternalBaiduInfo {
+  const d = poi.detail_info ?? {};
+  const ratingNum = d.overall_rating ? Number(d.overall_rating) : NaN;
+  const commentNum = d.comment_num ? Number(d.comment_num) : NaN;
+  const costNum = d.price ? Number(d.price) : NaN;
+
+  const tags = Array.from(
+    new Set(
+      (d.tag || '')
+        .split(/[;；,，\s]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0 && t !== '美食' && t.length <= 12)
+    )
+  ).slice(0, 3);
+
+  const rawUrl = (d.detail_url || '').trim();
+  const detailUrl = rawUrl
+    ? rawUrl.replace(/^http:\/\//i, 'https://')
+    : `https://api.map.baidu.com/place/detail?uid=${encodeURIComponent(poi.uid)}&output=html&source=men_note`;
+
+  return {
+    baiduUid: poi.uid,
+    rating: Number.isFinite(ratingNum) && ratingNum > 0 ? Number(ratingNum.toFixed(1)) : null,
+    commentNum: Number.isFinite(commentNum) && commentNum > 0 ? Math.round(commentNum) : null,
+    cost: Number.isFinite(costNum) && costNum > 0 ? Math.round(costNum) : null,
+    openTime: d.shop_hours?.trim() || undefined,
+    tags,
+    detailUrl,
+  };
+}
+
+async function fetchBaiduJson<T extends { status?: number }>(
+  url: string,
+  cacheKey: string,
+  ttlSeconds = 600,
+  timeoutsMs: number[] = [1300]
+): Promise<{ data: T | null; timedOut: boolean }> {
+  try {
+    if (typeof caches !== 'undefined') {
+      const cache = (caches as unknown as { default?: Cache }).default;
+      if (cache) {
+        const hit = await cache.match(cacheKey).catch(() => undefined);
+        if (hit) {
+          return { data: (await hit.json()) as T, timedOut: false };
+        }
+        const { ok, data } = await fetchJsonWithRetry<T>(url, timeoutsMs);
+        if (ok && data && data.status === 0) {
+          const cacheResp = new Response(JSON.stringify(data), {
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': `public, max-age=${ttlSeconds}`,
+            },
+          });
+          cache.put(cacheKey, cacheResp).catch(() => undefined);
+        }
+        return { data, timedOut: false };
+      }
+    }
+
+    const { data } = await fetchJsonWithRetry<T>(url, timeoutsMs);
+    return { data, timedOut: false };
+  } catch (err) {
+    const timedOut = err instanceof Error && err.message.startsWith('HARD_TIMEOUT_');
+    return { data: null, timedOut };
+  }
+}
+
+export async function queryBaiduNearby(
+  baiduAk: string,
+  opts: {
+    lat: number;
+    lng: number;
+    keyword: string;
+    mode: 'noodle' | 'all';
+    radius: number;
+    page: number;
+    timeoutMs?: number;
+  }
+): Promise<{ pois: BaiduV3Poi[]; timedOut: boolean; errCode?: string }> {
+  if (!baiduAk) return { pois: [], timedOut: false };
+  const { lat, lng, keyword, mode, radius, page, timeoutMs = 1300 } = opts;
+  const trimmedKw = keyword.trim();
+  const queryWord = mode === 'all' && !trimmedKw ? '美食' : trimmedKw || '面馆';
+  const rad = Math.min(10000, Math.max(500, radius));
+  const pageNum = Math.max(0, page - 1);
+  const bd = gcj02ToBd09(lat, lng);
+  const gridLat = lat.toFixed(3);
+  const gridLng = lng.toFixed(3);
+  const cacheUrl = `https://men-note-cache.local/baidu-v3-bd09-nearby?g=${gridLat},${gridLng}&r=${radius}&p=${page}&kw=${encodeURIComponent(queryWord)}`;
+  // Convert GCJ-02 -> BD-09 locally so Baidu receives native BD-09 without overseas coord_type RPC issues
+  const url =
+    `https://api.map.baidu.com/place/v3/around?query=${encodeURIComponent(queryWord)}` +
+    `&tag=${encodeURIComponent('美食')}` +
+    `&location=${bd.lat},${bd.lng}` +
+    `&radius=${rad}&scope=2` +
+    `&filter=${encodeURIComponent('sort_name:distance|sort_rule:1')}` +
+    `&page_size=20&page_num=${pageNum}&output=json&ak=${encodeURIComponent(baiduAk)}`;
+
+  const { data, timedOut } = await fetchBaiduJson<{ status?: number; message?: string; results?: BaiduV3Poi[] }>(
+    url,
+    cacheUrl,
+    600,
+    [timeoutMs]
+  );
+  if (data && data.status === 0 && Array.isArray(data.results)) {
+    return { pois: data.results, timedOut: false };
+  }
+  return { pois: [], timedOut };
+}
+
+export async function queryBaiduSingleShop(
+  baiduAk: string,
+  opts: {
+    lat: number;
+    lng: number;
+    shopName: string;
+  }
+): Promise<ExternalBaiduInfo | null> {
+  if (!baiduAk || !opts.shopName.trim()) return null;
+  const cleanKw = normalizeShopTitle(opts.shopName) || opts.shopName.trim();
+  const bd = gcj02ToBd09(opts.lat, opts.lng);
+  const cacheUrl = `https://men-note-cache.local/baidu-v3-bd09-one?g=${opts.lat.toFixed(3)},${opts.lng.toFixed(3)}&kw=${encodeURIComponent(cleanKw)}`;
+  const url =
+    `https://api.map.baidu.com/place/v3/around?query=${encodeURIComponent(cleanKw)}` +
+    `&location=${bd.lat},${bd.lng}` +
+    `&radius=450&scope=2` +
+    `&page_size=5&page_num=0&output=json&ak=${encodeURIComponent(baiduAk)}`;
+  const { data } = await fetchBaiduJson<{ status?: number; results?: BaiduV3Poi[] }>(
+    url,
+    cacheUrl,
+    1800,
+    [2200]
+  );
+  if (!data || data.status !== 0 || !Array.isArray(data.results) || data.results.length === 0) {
+    return null;
+  }
+  return matchBaiduPoi(opts.shopName, opts.lat, opts.lng, data.results);
+}
+
+export function matchBaiduPoi(
+  shopTitle: string,
+  lat: number,
+  lng: number,
+  baiduPois: BaiduV3Poi[]
+): ExternalBaiduInfo | null {
+  if (baiduPois.length === 0) return null;
+  let best: { poi: BaiduV3Poi; score: number } | null = null;
+
+  for (const cand of baiduPois) {
+    const sim = titleSimilarity(shopTitle, cand.name);
+    if (sim < 0.55) continue;
+
+    let dist = 9999;
+    const rawLat = Number(cand.location?.lat);
+    const rawLng = Number(cand.location?.lng);
+    if (Number.isFinite(rawLat) && Number.isFinite(rawLng)) {
+      const gcjCand = bd09ToGcj02(rawLat, rawLng);
+      dist = haversineMeters(lat, lng, gcjCand.lat, gcjCand.lng);
+    }
+    if (dist > 350) continue;
+
+    const distBonus = Math.max(0, 1 - dist / 350) * 0.25;
+    const total = sim + distBonus;
+    if (!best || total > best.score) {
+      best = { poi: cand, score: total };
+    }
+  }
+
+  return best ? parseBaiduExternal(best.poi) : null;
 }
 
 export interface PlaceStatsAggregation {

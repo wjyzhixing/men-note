@@ -71,6 +71,7 @@ export function getMapNavLinks(place: {
 }): {
   apple: string;
   amap: string;
+  baidu: string;
   tencent: string;
 } {
   const name = encodeURIComponent(place.title);
@@ -78,6 +79,7 @@ export function getMapNavLinks(place: {
   return {
     apple: `https://maps.apple.com/?q=${name}&ll=${place.lat},${place.lng}`,
     amap: `https://uri.amap.com/marker?position=${place.lng},${place.lat}&name=${name}`,
+    baidu: `https://api.map.baidu.com/marker?location=${place.lat},${place.lng}&title=${name}&content=${addr}&output=html&coord_type=gcj02&src=men-note`,
     tencent: `https://apis.map.qq.com/uri/v1/marker?marker=coord:${place.lat},${place.lng};title:${name};addr:${addr}&referer=men-note`,
   };
 }
@@ -86,6 +88,7 @@ export function getExternalReviewLinks(place: {
   title: string;
   city?: string;
   amapId?: string;
+  baiduDetailUrl?: string;
   lat: number;
   lng: number;
 }): {
@@ -93,6 +96,7 @@ export function getExternalReviewLinks(place: {
   xiaohongshu: string;
   meituan: string;
   amapDetail: string;
+  baiduDetail: string;
 } {
   const cleanTitle = place.title.replace(/[（(][^）)]*[）)]/g, '').trim() || place.title;
   const cityPrefix = place.city ? place.city.replace(/市$/, '') : '';
@@ -106,6 +110,9 @@ export function getExternalReviewLinks(place: {
     amapDetail: place.amapId
       ? `https://www.amap.com/place/${encodeURIComponent(place.amapId)}`
       : `https://uri.amap.com/marker?position=${place.lng},${place.lat}&name=${exactName}`,
+    baiduDetail:
+      place.baiduDetailUrl ||
+      `https://api.map.baidu.com/marker?location=${place.lat},${place.lng}&title=${exactName}&output=html&coord_type=gcj02&src=men-note`,
   };
 }
 
