@@ -80,6 +80,56 @@ interface CachedPoiSearchResult {
   items: TencentPoiItem[];
 }
 
+async function fetchJsonHardTimeout<T>(
+  url: string,
+  timeoutMs: number
+): Promise<{ ok: boolean; data: T }> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+      reject(new Error(`HARD_TIMEOUT_${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+
+  const workPromise = (async () => {
+    const res = await fetch(url, { signal: controller.signal });
+    const data = (await res.json()) as T;
+    return { ok: res.ok, data };
+  })();
+  // Prevent unhandled rejection if timeoutPromise wins and workPromise later aborts
+  workPromise.catch(() => undefined);
+
+  try {
+    return await Promise.race([workPromise, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  timeoutsMs: number[]
+): Promise<{ ok: boolean; data: T; attempts: number }> {
+  let lastErr: unknown;
+  for (let i = 0; i < timeoutsMs.length; i += 1) {
+    const attemptUrl =
+      i === 0 ? url : `${url}${url.includes('?') ? '&' : '?'}_rt=${i}`;
+    try {
+      const res = await fetchJsonHardTimeout<T>(attemptUrl, timeoutsMs[i]);
+      return { ...res, attempts: i + 1 };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Upstream fetch timeout');
+}
+
 export async function fetchTencentJson<T>(
   url: string,
   cacheKey?: string,
@@ -88,27 +138,26 @@ export async function fetchTencentJson<T>(
   if (cacheKey && typeof caches !== 'undefined') {
     const cache = (caches as unknown as { default?: Cache }).default;
     if (cache) {
-      const hit = await cache.match(cacheKey);
+      const hit = await cache.match(cacheKey).catch(() => undefined);
       if (hit) {
         return (await hit.json()) as T;
       }
-      const res = await fetch(url);
-      const data = (await res.json()) as T & { status?: number };
-      if (res.ok && data && data.status === 0) {
+      const { ok, data } = await fetchJsonWithRetry<T & { status?: number }>(url, [3000, 4000]);
+      if (ok && data && data.status === 0) {
         const cacheResp = new Response(JSON.stringify(data), {
           headers: {
             'Content-Type': 'application/json',
             'Cache-Control': `public, max-age=${ttlSeconds}`,
           },
         });
-        await cache.put(cacheKey, cacheResp).catch(() => undefined);
+        cache.put(cacheKey, cacheResp).catch(() => undefined);
       }
       return data;
     }
   }
 
-  const res = await fetch(url);
-  return (await res.json()) as T;
+  const { data } = await fetchJsonWithRetry<T>(url, [3000, 4000]);
+  return data;
 }
 
 export async function queryTencentRegeo(
@@ -485,35 +534,37 @@ function parseAmapExternal(poi: AmapV5Poi): ExternalAmapInfo {
 async function fetchAmapJson<T>(
   url: string,
   cacheKey?: string,
-  ttlSeconds = 300
-): Promise<T | null> {
+  ttlSeconds = 600,
+  timeoutsMs: number[] = [1300]
+): Promise<{ data: T | null; timedOut: boolean }> {
   try {
     if (cacheKey && typeof caches !== 'undefined') {
       const cache = (caches as unknown as { default?: Cache }).default;
       if (cache) {
-        const hit = await cache.match(cacheKey);
+        const hit = await cache.match(cacheKey).catch(() => undefined);
         if (hit) {
-          return (await hit.json()) as T;
+          return { data: (await hit.json()) as T, timedOut: false };
         }
-        const res = await fetch(url);
-        const data = (await res.json()) as T & { status?: string };
-        if (res.ok && data && data.status === '1') {
+        // Hard JS Promise.race timeout prevents CF workerd 20s stalled egress sockets
+        const { ok, data } = await fetchJsonWithRetry<T & { status?: string }>(url, timeoutsMs);
+        if (ok && data && data.status === '1') {
           const cacheResp = new Response(JSON.stringify(data), {
             headers: {
               'Content-Type': 'application/json',
               'Cache-Control': `public, max-age=${ttlSeconds}`,
             },
           });
-          await cache.put(cacheKey, cacheResp).catch(() => undefined);
+          cache.put(cacheKey, cacheResp).catch(() => undefined);
         }
-        return data;
+        return { data, timedOut: false };
       }
     }
 
-    const res = await fetch(url);
-    return (await res.json()) as T;
-  } catch {
-    return null;
+    const { data } = await fetchJsonWithRetry<T>(url, timeoutsMs);
+    return { data, timedOut: false };
+  } catch (err) {
+    const timedOut = err instanceof Error && err.message.startsWith('HARD_TIMEOUT_');
+    return { data: null, timedOut };
   }
 }
 
@@ -526,10 +577,11 @@ export async function queryAmapNearby(
     mode: 'noodle' | 'all';
     radius: number;
     page: number;
+    timeoutMs?: number;
   }
-): Promise<AmapV5Poi[]> {
-  if (!amapKey) return [];
-  const { lat, lng, keyword, mode, radius, page } = opts;
+): Promise<{ pois: AmapV5Poi[]; timedOut: boolean }> {
+  if (!amapKey) return { pois: [], timedOut: false };
+  const { lat, lng, keyword, mode, radius, page, timeoutMs = 1300 } = opts;
   const trimmedKw = keyword.trim();
   const params = new URLSearchParams({
     key: amapKey,
@@ -551,11 +603,16 @@ export async function queryAmapNearby(
   const cacheUrl = `https://men-note-cache.local/amap-v5-nearby?g=${gridLat},${gridLng}&r=${radius}&p=${page}&kw=${kwKey}`;
   const url = `https://restapi.amap.com/v5/place/around?${params.toString()}`;
 
-  const data = await fetchAmapJson<{ status?: string; pois?: AmapV5Poi[] }>(url, cacheUrl, 300);
+  const { data, timedOut } = await fetchAmapJson<{ status?: string; pois?: AmapV5Poi[] }>(
+    url,
+    cacheUrl,
+    600,
+    [timeoutMs]
+  );
   if (!data || data.status !== '1' || !Array.isArray(data.pois)) {
-    return [];
+    return { pois: [], timedOut };
   }
-  return data.pois;
+  return { pois: data.pois, timedOut: false };
 }
 
 export async function queryAmapSingleShop(
@@ -581,7 +638,12 @@ export async function queryAmapSingleShop(
   });
   const cacheUrl = `https://men-note-cache.local/amap-v5-one?g=${opts.lat.toFixed(3)},${opts.lng.toFixed(3)}&kw=${encodeURIComponent(cleanKw)}`;
   const url = `https://restapi.amap.com/v5/place/around?${params.toString()}`;
-  const data = await fetchAmapJson<{ status?: string; pois?: AmapV5Poi[] }>(url, cacheUrl, 1800);
+  const { data } = await fetchAmapJson<{ status?: string; pois?: AmapV5Poi[] }>(
+    url,
+    cacheUrl,
+    1800,
+    [2200]
+  );
   if (!data || data.status !== '1' || !Array.isArray(data.pois) || data.pois.length === 0) {
     return null;
   }

@@ -139,7 +139,11 @@ app.get('/api/places/nearby', async (c) => {
   const pageSize = Math.max(1, Math.min(20, Number(c.req.query('pageSize') || 15)));
 
   try {
-    const [searchRes, amapPois, resolvedAuth] = await Promise.all([
+    const tStart = Date.now();
+    let tencentMs = 0;
+    let amapMs = 0;
+
+    const [searchRes, amapRes, resolvedAuth] = await Promise.all([
       queryTencentNearby(key, {
         lat: gcj.lat,
         lng: gcj.lng,
@@ -148,6 +152,9 @@ app.get('/api/places/nearby', async (c) => {
         radius,
         page,
         pageSize,
+      }).then((r) => {
+        tencentMs = Date.now() - tStart;
+        return r;
       }),
       c.env.AMAP_WEB_KEY
         ? queryAmapNearby(c.env.AMAP_WEB_KEY, {
@@ -157,15 +164,27 @@ app.get('/api/places/nearby', async (c) => {
             mode,
             radius,
             page,
+            timeoutMs: 1300,
+          }).then((r) => {
+            amapMs = Date.now() - tStart;
+            return r;
           })
-        : Promise.resolve([]),
+        : Promise.resolve({ pois: [], timedOut: false }),
       resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null),
     ]);
+    const amapPois = amapRes.pois;
 
+    const tD1 = Date.now();
     const statsMap = await aggregatePlaceStatsFromD1(
       c.env.DB,
       searchRes.items,
       resolvedAuth?.user.id
+    );
+    const d1Ms = Date.now() - tD1;
+    const totalMs = Date.now() - tStart;
+    c.header(
+      'Server-Timing',
+      `tencent;dur=${tencentMs}, amap;dur=${amapMs};desc="pois=${amapPois.length}${amapRes.timedOut ? ',pending' : ''}", d1;dur=${d1Ms}, total;dur=${totalMs}`
     );
 
     const places = searchRes.items.map((poi) => {
@@ -198,6 +217,7 @@ app.get('/api/places/nearby', async (c) => {
       pageSize,
       hasMore: page * pageSize < searchRes.count && places.length === pageSize,
       center: gcj,
+      amapPending: Boolean(c.env.AMAP_WEB_KEY && amapRes.timedOut && places.length > 0),
       places,
     });
   } catch (err) {
@@ -206,6 +226,47 @@ app.get('/api/places/nearby', async (c) => {
       502
     );
   }
+});
+
+// Background hydration endpoint when initial nearby Amap fetch timed out at 1.3s
+app.post('/api/places/amap-enrich', async (c) => {
+  if (!c.env.AMAP_WEB_KEY) {
+    return c.json({ matched: {} });
+  }
+  const body = await c.req
+    .json<{
+      lat: number;
+      lng: number;
+      keyword?: string;
+      mode?: 'noodle' | 'all';
+      radius?: number;
+      page?: number;
+      items?: Array<{ id: string; title: string; lat: number; lng: number }>;
+    }>()
+    .catch(() => null);
+
+  if (!body || !Number.isFinite(body.lat) || !Number.isFinite(body.lng) || !Array.isArray(body.items)) {
+    return c.json({ matched: {} });
+  }
+
+  const { pois } = await queryAmapNearby(c.env.AMAP_WEB_KEY, {
+    lat: body.lat,
+    lng: body.lng,
+    keyword: (body.keyword || '').trim(),
+    mode: body.mode === 'all' ? 'all' : 'noodle',
+    radius: Math.min(10000, Math.max(200, Number(body.radius || 2000))),
+    page: Math.max(1, Math.min(10, Number(body.page || 1))),
+    timeoutMs: 2500,
+  });
+
+  const matched: Record<string, ReturnType<typeof matchAmapPoi>> = {};
+  if (pois.length > 0) {
+    for (const item of body.items.slice(0, 25)) {
+      const m = matchAmapPoi(item.title, item.lat, item.lng, pois);
+      if (m) matched[item.id] = m;
+    }
+  }
+  return c.json({ matched });
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {

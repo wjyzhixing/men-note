@@ -23,6 +23,7 @@ import {
   type WishItem,
 } from '../types/noodle';
 import {
+  apiEnrichNearbyAmap,
   apiNearbyPlaces,
   apiRegeoLocation,
   apiSearchLocations,
@@ -172,6 +173,31 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
         setPage(res.page);
         setHasMore(res.hasMore);
         setPlaces((prev) => (append ? [...prev, ...res.places] : res.places));
+
+        // Silent background hydration when Cloudflare->Amap timed out on initial 1.3s cap
+        if (res.amapPending && res.places.length > 0) {
+          apiEnrichNearbyAmap({
+            lat: res.center.lat,
+            lng: res.center.lng,
+            keyword: effectiveKeyword,
+            mode: effectiveMode,
+            radius,
+            page: targetPage,
+            items: res.places.map((p) => ({
+              id: p.id,
+              title: p.title,
+              lat: p.location.lat,
+              lng: p.location.lng,
+            })),
+          })
+            .then(({ matched }) => {
+              if (!matched || Object.keys(matched).length === 0) return;
+              setPlaces((prev) =>
+                prev.map((p) => (matched[p.id] && !p.amap ? { ...p, amap: matched[p.id] } : p))
+              );
+            })
+            .catch(() => undefined);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : '附近面馆加载失败，请重试');
       } finally {

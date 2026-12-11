@@ -1,5 +1,6 @@
 import type {
   CloudUser,
+  ExternalAmapInfo,
   LocationSuggestion,
   NearbyPlace,
   NoodleEntry,
@@ -170,6 +171,7 @@ export interface NearbyPlacesResponse {
   pageSize: number;
   hasMore: boolean;
   center: { lat: number; lng: number };
+  amapPending?: boolean;
   places: NearbyPlace[];
 }
 
@@ -201,6 +203,21 @@ export function apiNearbyPlaces(
   return apiRequest<NearbyPlacesResponse>(`/api/places/nearby?${qs.toString()}`, {
     method: 'GET',
   }, token);
+}
+
+export function apiEnrichNearbyAmap(params: {
+  lat: number;
+  lng: number;
+  keyword?: string;
+  mode?: 'noodle' | 'all';
+  radius?: number;
+  page?: number;
+  items: Array<{ id: string; title: string; lat: number; lng: number }>;
+}): Promise<{ matched: Record<string, ExternalAmapInfo> }> {
+  return apiRequest<{ matched: Record<string, ExternalAmapInfo> }>('/api/places/amap-enrich', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
 }
 
 export function apiPlaceReviews(

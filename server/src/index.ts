@@ -212,7 +212,7 @@ async function fetchCachedTencent<T>(url: string, cacheKey?: string, ttlMs = 300
     const hit = LBS_CACHE.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) return hit.data as T;
   }
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
   const data = (await res.json()) as T & { status?: number };
   if (cacheKey && res.ok && data && data.status === 0) {
     if (LBS_CACHE.size > 300) LBS_CACHE.clear();
@@ -329,21 +329,25 @@ function matchAmapPoiNode(
   };
 }
 
-async function queryAmapNode(params: URLSearchParams, cacheKey: string, ttlMs = 300_000): Promise<NodeAmapPoi[]> {
+async function queryAmapNode(params: URLSearchParams, cacheKey: string, ttlMs = 600_000): Promise<NodeAmapPoi[]> {
   if (!AMAP_WEB_KEY) return [];
   const hit = LBS_CACHE.get(cacheKey);
   if (hit && hit.expiresAt > Date.now()) return hit.data as NodeAmapPoi[];
-  try {
-    params.set('key', AMAP_WEB_KEY);
-    const res = await fetch(`https://restapi.amap.com/v5/place/around?${params.toString()}`);
-    const data = (await res.json()) as { status?: string; pois?: NodeAmapPoi[] };
-    if (res.ok && data.status === '1' && Array.isArray(data.pois)) {
-      if (LBS_CACHE.size > 300) LBS_CACHE.clear();
-      LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: data.pois });
-      return data.pois;
+  params.set('key', AMAP_WEB_KEY);
+  const url = `https://restapi.amap.com/v5/place/around?${params.toString()}`;
+  for (const timeoutMs of [1800, 2200]) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      const data = (await res.json()) as { status?: string; pois?: NodeAmapPoi[] };
+      if (res.ok && data.status === '1' && Array.isArray(data.pois)) {
+        if (LBS_CACHE.size > 300) LBS_CACHE.clear();
+        LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: data.pois });
+        return data.pois;
+      }
+      return [];
+    } catch {
+      // Retry once on timeout
     }
-  } catch {
-    // ignore amap failures gracefully
   }
   return [];
 }
@@ -722,11 +726,55 @@ app.get('/api/places/nearby', async (c) => {
       pageSize,
       hasMore: page * pageSize < totalCount && places.length === pageSize,
       center: gcj,
+      amapPending: false,
       places,
     });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '搜索附近面馆失败' }, 502);
   }
+});
+
+app.post('/api/places/amap-enrich', async (c) => {
+  if (!AMAP_WEB_KEY) return c.json({ matched: {} });
+  const body = await c.req
+    .json<{
+      lat: number;
+      lng: number;
+      keyword?: string;
+      mode?: 'noodle' | 'all';
+      radius?: number;
+      page?: number;
+      items?: Array<{ id: string; title: string; lat: number; lng: number }>;
+    }>()
+    .catch(() => null);
+  if (!body || !Number.isFinite(body.lat) || !Number.isFinite(body.lng) || !Array.isArray(body.items)) {
+    return c.json({ matched: {} });
+  }
+  const kw = (body.keyword || '').trim();
+  const mode = body.mode === 'all' ? 'all' : 'noodle';
+  const radius = Math.min(10000, Math.max(500, Number(body.radius || 2000)));
+  const page = Math.max(1, Math.min(10, Number(body.page || 1)));
+  const amapParams = new URLSearchParams({
+    location: `${body.lng.toFixed(6)},${body.lat.toFixed(6)}`,
+    types: '050000',
+    radius: String(radius),
+    sortrule: 'distance',
+    show_fields: 'business,photos',
+    page_size: '25',
+    page_num: String(page),
+  });
+  if (mode !== 'all' || kw) amapParams.set('keywords', kw || '面馆');
+  const pois = await queryAmapNode(
+    amapParams,
+    `amap:${body.lat.toFixed(3)},${body.lng.toFixed(3)}:${radius}:${page}:${mode === 'all' && !kw ? '_all_' : kw || '面馆'}`,
+    600_000
+  );
+  const matched: Record<string, NodeAmapExternal> = {};
+  for (const item of body.items.slice(0, 25)) {
+    const m = matchAmapPoiNode(item.title, item.lat, item.lng, pois);
+    if (m) matched[item.id] = m;
+  }
+  return c.json({ matched });
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {
