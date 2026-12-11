@@ -198,7 +198,7 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
               {/* Title + Stamp */}
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <h1 className="font-serif-jp text-[21px] font-bold text-[#3B2F2A] leading-snug">
+                  <h1 className="font-serif-jp text-[19px] font-bold text-[#3B2F2A] leading-snug text-balance">
                     {entry.noodleName}
                   </h1>
                   <div className="mt-1.5 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-[#8C7C72]">

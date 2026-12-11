@@ -108,3 +108,46 @@ export function getExternalReviewLinks(place: {
       : `https://uri.amap.com/marker?position=${place.lng},${place.lat}&name=${exactName}`,
   };
 }
+
+const NEARBY_CACHE_KEY = 'men-note:nearby-cache:v1';
+const NEARBY_CACHE_TTL_MS = 5 * 60_000; // 5 minutes
+
+export interface CachedNearbyState<TPlace = unknown, TLoc = unknown> {
+  savedAt: number;
+  location: TLoc;
+  presetId: string;
+  submittedKeyword: string;
+  radius: number;
+  sortBy: 'distance' | 'score';
+  places: TPlace[];
+  totalCount: number;
+  page: number;
+  hasMore: boolean;
+}
+
+export function loadCachedNearbyState<TPlace, TLoc>(): CachedNearbyState<TPlace, TLoc> | null {
+  try {
+    const raw = sessionStorage.getItem(NEARBY_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedNearbyState<TPlace, TLoc>;
+    if (!parsed || !parsed.location || Date.now() - parsed.savedAt > NEARBY_CACHE_TTL_MS) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedNearbyState<TPlace, TLoc>(
+  state: Omit<CachedNearbyState<TPlace, TLoc>, 'savedAt'>
+): void {
+  try {
+    sessionStorage.setItem(
+      NEARBY_CACHE_KEY,
+      JSON.stringify({ ...state, savedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}

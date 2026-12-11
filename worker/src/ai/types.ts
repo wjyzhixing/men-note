@@ -116,8 +116,17 @@ export interface AiRecommendationPick {
   place: HydratedNearbyPlace;
 }
 
+export interface AiWeatherContext {
+  city: string;
+  weather: string;
+  temperature: number;
+  humidity?: string;
+  summary: string;
+}
+
 export interface AiRecommendResult {
   plan: AiSearchPlan;
+  weather?: AiWeatherContext;
   summaryTip: string;
   picks: AiRecommendationPick[];
   followUpChips: string[];

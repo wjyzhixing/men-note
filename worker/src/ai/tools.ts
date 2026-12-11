@@ -13,6 +13,7 @@ import type {
   AiOpenStatus,
   AiSearchPlan,
   AiTasteSummaryInput,
+  AiWeatherContext,
   HydratedNearbyPlace,
   ResolvedTasteProfile,
 } from './types';
@@ -90,6 +91,86 @@ export function parseOpenStatus(openTimeStr?: string, localTime?: string): AiOpe
     }
   }
   return 'closed';
+}
+
+/**
+ * Tool 0: get_live_weather (Amap free weatherInfo API, 30-min edge cache, 900ms hard cap)
+ */
+export async function toolGetLiveWeather(
+  amapKey: string | undefined,
+  district?: string,
+  city?: string
+): Promise<AiWeatherContext | null> {
+  if (!amapKey) return null;
+  const target = (district || city || '').trim();
+  if (!target) return null;
+
+  const cacheUrl = `https://men-note-cache.local/amap-weather?city=${encodeURIComponent(target)}`;
+  const url = `https://restapi.amap.com/v3/weather/weatherInfo?key=${encodeURIComponent(amapKey)}&city=${encodeURIComponent(target)}&extensions=base`;
+
+  const parseLive = (data: {
+    status?: string;
+    lives?: Array<{ city?: string; weather?: string; temperature?: string; humidity?: string }>;
+  }): AiWeatherContext | null => {
+    const live = data?.status === '1' ? data.lives?.[0] : undefined;
+    if (!live || !live.weather || !live.temperature) return null;
+    const temp = Number(live.temperature);
+    if (!Number.isFinite(temp)) return null;
+    const feel =
+      temp <= 10 ? '偏冷适合热汤面' : temp <= 18 ? '微凉适合暖胃面' : temp >= 28 ? '偏热适合清爽拌面/冷面' : '气温舒适';
+    return {
+      city: live.city || target,
+      weather: live.weather,
+      temperature: Math.round(temp),
+      humidity: live.humidity,
+      summary: `${live.city || target} ${live.weather} ${Math.round(temp)}°C（${feel}）`,
+    };
+  };
+
+  try {
+    const cache = typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
+    if (cache) {
+      const hit = await cache.match(cacheUrl).catch(() => undefined);
+      if (hit) {
+        return parseLive((await hit.json()) as Parameters<typeof parseLive>[0]);
+      }
+    }
+
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutP = new Promise<never>((_, rej) => {
+      timer = setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {}
+        rej(new Error('WEATHER_TIMEOUT'));
+      }, 900);
+    });
+    const fetchP = (async () => {
+      const res = await fetch(url, { signal: controller.signal });
+      const json = (await res.json()) as Parameters<typeof parseLive>[0];
+      if (res.ok && json?.status === '1' && cache) {
+        cache
+          .put(
+            cacheUrl,
+            new Response(JSON.stringify(json), {
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=1800' },
+            })
+          )
+          .catch(() => undefined);
+      }
+      return parseLive(json);
+    })();
+    fetchP.catch(() => undefined);
+
+    try {
+      return await Promise.race([fetchP, timeoutP]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   getTimeContextLabel,
   toolEnrichAmapDetails,
   toolFilterAndScoreCandidates,
+  toolGetLiveWeather,
   toolGetUserTasteProfile,
   toolQueryCommunityReviews,
   toolSearchNearbyShops,
@@ -186,26 +187,28 @@ export async function runAiRecommendWorkflow(
     throw new Error('服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）');
   }
 
-  // Start user taste profile lookup early (runs in parallel with Stage 1!)
+  // Start user taste profile + live Amap weather lookup concurrently (zero added latency!)
   const tastePromise = toolGetUserTasteProfile(env.DB, userId, req.tasteSummary);
+  const weatherPromise = toolGetLiveWeather(env.AMAP_WEB_KEY, req.location.district, req.location.city);
 
   // --- STAGE 1: Intent & Craving Planner ---
   emit({ event: 'stage', data: { step: 'planning', label: '正在读懂你的胃口与当下心情…' } });
   const tPlanStart = Date.now();
 
-  const taste = await tastePromise;
+  const [taste, weather] = await Promise.all([tastePromise, weatherPromise]);
   const fallbackPlan = buildRuleFallbackPlan(req, taste);
 
   const tasteBriefParts: string[] = [];
   if (taste.favoriteCategories.length > 0) tasteBriefParts.push(`常吃高分品类: ${taste.favoriteCategories.join('/')}`);
   if (taste.topTags.length > 0) tasteBriefParts.push(`喜欢标签: ${taste.topTags.slice(0, 4).join('、')}`);
   if (taste.recentShopNames.length > 0) tasteBriefParts.push(`近7天吃过(尽量换口味): ${taste.recentShopNames.slice(0, 4).join('、')}`);
+  const weatherLine = weather ? `\n当前实时天气：${weather.summary}` : '';
   const prevBrief = req.previousContext
     ? `\n上一轮上下文：原需求「${req.previousContext.lastQuery}」，关键词 [${req.previousContext.lastKeywords.join(',')}]${req.previousContext.lastMaxPrice ? `，预算<=¥${req.previousContext.lastMaxPrice}` : ''}；本轮是用户的追问微调。`
     : '';
 
   const plannerUserPrompt = `当前时间：${timeLabel}
-当前位置：${[req.location.city, req.location.district, req.location.landmark].filter(Boolean).join(' · ') || '用户当前位置'}
+当前位置：${[req.location.city, req.location.district, req.location.landmark].filter(Boolean).join(' · ') || '用户当前位置'}${weatherLine}
 用户口味画像：${tasteBriefParts.join('；') || '暂无历史记录'}${prevBrief}
 
 用户说："""${cleanQuery}"""`;
@@ -295,6 +298,7 @@ export async function runAiRecommendWorkflow(
   if (candidates.length === 0) {
     const emptyResult: AiRecommendResult = {
       plan,
+      weather: weather ?? undefined,
       summaryTip: '这片范围暂时没找到合适营业中的店，可以试试扩大搜索范围或换个口味词哦～',
       picks: [],
       followUpChips: ['扩大到5公里看看', '换成附近全部餐馆', '推荐热乎汤面'],
@@ -341,7 +345,7 @@ export async function runAiRecommendWorkflow(
     recentlyEaten: c.recentlyEaten,
   }));
 
-  const rankerUserPrompt = `当前时间：${timeLabel}
+  const rankerUserPrompt = `当前时间：${timeLabel}${weatherLine}
 用户原话："""${cleanQuery}"""
 阶段1建议面类：${plan.noodleConcepts.map((c) => c.name).join('、')}${plan.maxPrice ? `；预算上限：¥${plan.maxPrice}` : ''}
 
@@ -408,6 +412,7 @@ ${JSON.stringify(compactCandidates)}`;
 
   const result: AiRecommendResult = {
     plan,
+    weather: weather ?? undefined,
     summaryTip,
     picks: finalPicks,
     followUpChips,

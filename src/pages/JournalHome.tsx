@@ -192,7 +192,7 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
       >
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C65B32] min-w-0">
           <Sparkles size={14} className="text-[#E47D55] shrink-0" />
-          <span className="truncate">今天吃哪碗？让 AI 结合你的手账推荐附近面馆</span>
+          <span className="truncate">今天吃哪碗？AI 结合手账挑附近好面</span>
         </span>
         <span className="shrink-0 rounded-full bg-[#FFFDF9] border border-[#F4C8B3] px-2.5 py-0.5 text-[10.5px] font-bold text-[#E47D55]">
           AI 荐面

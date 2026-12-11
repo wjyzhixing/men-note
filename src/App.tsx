@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   EASTER_EGG_MESSAGES,
   type AppSettings,
@@ -33,15 +33,33 @@ import { shouldShowIosInstallPrompt } from './utils/ios';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { IosInstallBanner } from './components/IosInstallBanner';
 import { EasterEggToast } from './components/EasterEggToast';
-import { EntryFormSheet, type EntryFormPrefill } from './components/EntryFormSheet';
-import { EntryDetailView } from './components/EntryDetailView';
-import { PosterStudioModal } from './components/PosterStudioModal';
-import { CloudAccountModal } from './components/CloudAccountModal';
-import { AiNoodleSheet } from './components/AiNoodleSheet';
-import { PlaceDetailSheet } from './components/PlaceDetailSheet';
+import type { EntryFormPrefill } from './components/EntryFormSheet';
 import { JournalHome } from './pages/JournalHome';
-import { NearbyPage } from './pages/NearbyPage';
-import { PavilionPage } from './pages/PavilionPage';
+
+const EntryFormSheet = lazy(() =>
+  import('./components/EntryFormSheet').then((m) => ({ default: m.EntryFormSheet }))
+);
+const EntryDetailView = lazy(() =>
+  import('./components/EntryDetailView').then((m) => ({ default: m.EntryDetailView }))
+);
+const PosterStudioModal = lazy(() =>
+  import('./components/PosterStudioModal').then((m) => ({ default: m.PosterStudioModal }))
+);
+const CloudAccountModal = lazy(() =>
+  import('./components/CloudAccountModal').then((m) => ({ default: m.CloudAccountModal }))
+);
+const AiNoodleSheet = lazy(() =>
+  import('./components/AiNoodleSheet').then((m) => ({ default: m.AiNoodleSheet }))
+);
+const PlaceDetailSheet = lazy(() =>
+  import('./components/PlaceDetailSheet').then((m) => ({ default: m.PlaceDetailSheet }))
+);
+const NearbyPage = lazy(() =>
+  import('./pages/NearbyPage').then((m) => ({ default: m.NearbyPage }))
+);
+const PavilionPage = lazy(() =>
+  import('./pages/PavilionPage').then((m) => ({ default: m.PavilionPage }))
+);
 
 function createWishId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -466,39 +484,55 @@ export const App: React.FC = () => {
           onLoadSamples={handleLoadSamples}
         />
       ) : activeTab === 'nearby' ? (
-        <NearbyPage
-          token={cloudSession?.token}
-          localEntries={entries}
-          wishes={wishes}
-          onRatePlace={handleRateNearbyPlace}
-          onAddWishFromPlace={handleAddWishFromPlace}
-          onSelectLocalEntry={(entry) => setSelectedEntry(entry)}
-          onOpenAiAssistant={(loc) => {
-            if (loc) setAiInitialLocation(loc);
-            setAiSheetOpen(true);
-          }}
-          onShowToast={showToast}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-[75dvh] flex items-center justify-center text-xs text-[#8C7C72]">
+              正在展开附近找面雷达…
+            </div>
+          }
+        >
+          <NearbyPage
+            token={cloudSession?.token}
+            localEntries={entries}
+            wishes={wishes}
+            onRatePlace={handleRateNearbyPlace}
+            onAddWishFromPlace={handleAddWishFromPlace}
+            onSelectLocalEntry={(entry) => setSelectedEntry(entry)}
+            onOpenAiAssistant={(loc) => {
+              if (loc) setAiInitialLocation(loc);
+              setAiSheetOpen(true);
+            }}
+            onShowToast={showToast}
+          />
+        </Suspense>
       ) : (
-        <PavilionPage
-          section={activeTab === 'lists' ? 'lists' : 'profile'}
-          entries={entries}
-          wishes={wishes}
-          settings={settings}
-          cloudSession={cloudSession}
-          syncStatus={syncStatus}
-          pendingCount={pendingCount}
-          onSelectEntry={(entry) => setSelectedEntry(entry)}
-          onAddWish={handleAddWish}
-          onToggleWish={handleToggleWish}
-          onDeleteWish={handleDeleteWish}
-          onConvertWishToEntry={handleConvertWishToEntry}
-          onUpdateSettings={handleUpdateSettings}
-          onImportBackup={handleImportBackup}
-          onOpenCloudModal={() => setCloudModalOpen(true)}
-          onManualSync={() => triggerSync({ forceFull: true })}
-          onShowToast={showToast}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-[75dvh] flex items-center justify-center text-xs text-[#8C7C72]">
+              正在翻开我的面食小馆…
+            </div>
+          }
+        >
+          <PavilionPage
+            section={activeTab === 'lists' ? 'lists' : 'profile'}
+            entries={entries}
+            wishes={wishes}
+            settings={settings}
+            cloudSession={cloudSession}
+            syncStatus={syncStatus}
+            pendingCount={pendingCount}
+            onSelectEntry={(entry) => setSelectedEntry(entry)}
+            onAddWish={handleAddWish}
+            onToggleWish={handleToggleWish}
+            onDeleteWish={handleDeleteWish}
+            onConvertWishToEntry={handleConvertWishToEntry}
+            onUpdateSettings={handleUpdateSettings}
+            onImportBackup={handleImportBackup}
+            onOpenCloudModal={() => setCloudModalOpen(true)}
+            onManualSync={() => triggerSync({ forceFull: true })}
+            onShowToast={showToast}
+          />
+        </Suspense>
       )}
 
       <BottomNav
@@ -507,75 +541,89 @@ export const App: React.FC = () => {
         onOpenNewEntry={handleOpenNewEntry}
       />
 
-      <EntryFormSheet
-        open={formOpen}
-        editingEntry={editingEntry}
-        prefill={formPrefill}
-        onClose={() => setFormOpen(false)}
-        onSave={handleSaveEntry}
-      />
+      <Suspense fallback={null}>
+        {formOpen && (
+          <EntryFormSheet
+            open={formOpen}
+            editingEntry={editingEntry}
+            prefill={formPrefill}
+            onClose={() => setFormOpen(false)}
+            onSave={handleSaveEntry}
+          />
+        )}
 
-      <EntryDetailView
-        entry={selectedEntry}
-        onClose={() => setSelectedEntry(null)}
-        onEdit={(entry) => {
-          setEditingEntry(entry);
-          setFormPrefill(null);
-          setFormOpen(true);
-        }}
-        onDelete={handleDeleteEntry}
-        onOpenPoster={(entry) => setPosterEntry(entry)}
-      />
+        {selectedEntry && (
+          <EntryDetailView
+            entry={selectedEntry}
+            onClose={() => setSelectedEntry(null)}
+            onEdit={(entry) => {
+              setEditingEntry(entry);
+              setFormPrefill(null);
+              setFormOpen(true);
+            }}
+            onDelete={handleDeleteEntry}
+            onOpenPoster={(entry) => setPosterEntry(entry)}
+          />
+        )}
 
-      <PosterStudioModal
-        entry={posterEntry}
-        onClose={() => setPosterEntry(null)}
-      />
+        {posterEntry && (
+          <PosterStudioModal
+            entry={posterEntry}
+            onClose={() => setPosterEntry(null)}
+          />
+        )}
 
-      <CloudAccountModal
-        open={cloudModalOpen}
-        session={cloudSession}
-        syncStatus={syncStatus}
-        pendingCount={pendingCount}
-        lastError={lastSyncError}
-        onClose={() => setCloudModalOpen(false)}
-        onAuthSuccess={handleAuthSuccess}
-        onManualSync={() => triggerSync({ forceFull: true })}
-        onLogout={handleLogout}
-      />
+        {cloudModalOpen && (
+          <CloudAccountModal
+            open={cloudModalOpen}
+            session={cloudSession}
+            syncStatus={syncStatus}
+            pendingCount={pendingCount}
+            lastError={lastSyncError}
+            onClose={() => setCloudModalOpen(false)}
+            onAuthSuccess={handleAuthSuccess}
+            onManualSync={() => triggerSync({ forceFull: true })}
+            onLogout={handleLogout}
+          />
+        )}
 
-      <AiNoodleSheet
-        open={aiSheetOpen}
-        token={cloudSession?.token}
-        initialLocation={aiInitialLocation}
-        entries={entries}
-        wishes={wishes}
-        onClose={() => setAiSheetOpen(false)}
-        onSelectPlace={(place) => setAiDetailPlace(place)}
-        onRatePlace={handleRateNearbyPlace}
-        onAddWishFromPlace={handleAddWishFromPlace}
-        onShowToast={showToast}
-      />
+        {aiSheetOpen && (
+          <AiNoodleSheet
+            open={aiSheetOpen}
+            token={cloudSession?.token}
+            initialLocation={aiInitialLocation}
+            entries={entries}
+            wishes={wishes}
+            onClose={() => setAiSheetOpen(false)}
+            onSelectPlace={(place) => setAiDetailPlace(place)}
+            onRatePlace={handleRateNearbyPlace}
+            onAddWishFromPlace={handleAddWishFromPlace}
+            onShowToast={showToast}
+          />
+        )}
 
-      <PlaceDetailSheet
-        place={aiDetailPlace}
-        token={cloudSession?.token}
-        localEntries={entries}
-        wishes={wishes}
-        onClose={() => setAiDetailPlace(null)}
-        onRatePlace={(place) => {
-          setAiDetailPlace(null);
-          setAiSheetOpen(false);
-          handleRateNearbyPlace(place);
-        }}
-        onAddWishFromPlace={handleAddWishFromPlace}
-        onSelectLocalEntry={(entry) => {
-          setAiDetailPlace(null);
-          setAiSheetOpen(false);
-          setSelectedEntry(entry);
-        }}
-        onShowToast={showToast}
-      />
+        {aiDetailPlace && (
+          <PlaceDetailSheet
+            place={aiDetailPlace}
+            token={cloudSession?.token}
+            localEntries={entries}
+            wishes={wishes}
+            onClose={() => setAiDetailPlace(null)}
+            onRatePlace={(place) => {
+              setAiDetailPlace(null);
+              setAiSheetOpen(false);
+              handleRateNearbyPlace(place);
+            }}
+            onAddWishFromPlace={handleAddWishFromPlace}
+            onSelectLocalEntry={(entry) => {
+              setAiDetailPlace(null);
+              setAiSheetOpen(false);
+              setSelectedEntry(entry);
+            }}
+            onShowToast={showToast}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Check,
@@ -33,6 +33,8 @@ import {
   copyToClipboard,
   formatDistance,
   getCurrentGpsPosition,
+  loadCachedNearbyState,
+  saveCachedNearbyState,
 } from '../utils/location';
 import { BowlScoreIcon, EmptyBowlIllustration } from '../components/icons/NoodleIcons';
 import { PlaceDetailSheet } from '../components/PlaceDetailSheet';
@@ -85,23 +87,29 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
   onOpenAiAssistant,
   onShowToast,
 }) => {
-  const [location, setLocation] = useState<ResolvedLocation | null>(null);
+  const initialCacheRef = useRef(loadCachedNearbyState<NearbyPlace, ResolvedLocation>());
+  const cached = initialCacheRef.current;
+
+  const [location, setLocation] = useState<ResolvedLocation | null>(cached?.location ?? null);
   const [locating, setLocating] = useState(false);
   const [locationHint, setLocationHint] = useState<string | null>(null);
 
-  const [activePreset, setActivePreset] = useState<QuickPreset>(FLAVOR_PRESETS[0]);
-  const [searchInput, setSearchInput] = useState('');
-  const [submittedKeyword, setSubmittedKeyword] = useState('');
-  const [radius, setRadius] = useState(2000);
-  const [sortBy, setSortBy] = useState<'distance' | 'score'>('distance');
+  const [activePreset, setActivePreset] = useState<QuickPreset>(
+    () => FLAVOR_PRESETS.find((p) => p.id === cached?.presetId) ?? FLAVOR_PRESETS[0]
+  );
+  const [searchInput, setSearchInput] = useState(cached?.submittedKeyword ?? '');
+  const [submittedKeyword, setSubmittedKeyword] = useState(cached?.submittedKeyword ?? '');
+  const [radius, setRadius] = useState(cached?.radius ?? 2000);
+  const [sortBy, setSortBy] = useState<'distance' | 'score'>(cached?.sortBy ?? 'distance');
 
-  const [places, setPlaces] = useState<NearbyPlace[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [places, setPlaces] = useState<NearbyPlace[]>(cached?.places ?? []);
+  const [totalCount, setTotalCount] = useState(cached?.totalCount ?? 0);
+  const [page, setPage] = useState(cached?.page ?? 1);
+  const [hasMore, setHasMore] = useState(cached?.hasMore ?? false);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const skipInitialFetchRef = useRef(Boolean(cached && cached.places.length > 0));
 
   // Manual Area Picker Modal
   const [areaPickerOpen, setAreaPickerOpen] = useState(false);
@@ -143,7 +151,9 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
   }, []);
 
   useEffect(() => {
-    detectLocation(true);
+    if (!initialCacheRef.current?.location) {
+      detectLocation(true);
+    }
   }, [detectLocation]);
 
   const effectiveMode: 'noodle' | 'all' = submittedKeyword.trim()
@@ -213,8 +223,27 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
 
   useEffect(() => {
     if (!location) return;
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
     fetchPlaces(1, false);
   }, [location, effectiveKeyword, effectiveMode, radius, fetchPlaces]);
+
+  useEffect(() => {
+    if (!location) return;
+    saveCachedNearbyState<NearbyPlace, ResolvedLocation>({
+      location,
+      presetId: activePreset.id,
+      submittedKeyword,
+      radius,
+      sortBy,
+      places,
+      totalCount,
+      page,
+      hasMore,
+    });
+  }, [location, activePreset.id, submittedKeyword, radius, sortBy, places, totalCount, page, hasMore]);
 
   // Merge local IndexedDB ratings so unlogged / just-saved bowls immediately appear on nearby cards
   const enrichedPlaces = useMemo(() => {

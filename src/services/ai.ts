@@ -55,8 +55,17 @@ export interface AiRecommendationPick {
   place: NearbyPlace;
 }
 
+export interface AiWeatherContext {
+  city: string;
+  weather: string;
+  temperature: number;
+  humidity?: string;
+  summary: string;
+}
+
 export interface AiRecommendResult {
   plan: AiSearchPlan;
+  weather?: AiWeatherContext;
   summaryTip: string;
   picks: AiRecommendationPick[];
   followUpChips: string[];
@@ -69,6 +78,46 @@ export interface AiRecommendResult {
     rank: number;
     total: number;
   };
+}
+
+const AI_SESSION_KEY = 'men-note:ai-last:v1';
+const AI_SESSION_TTL_MS = 15 * 60_000;
+
+export function loadCachedAiSession(): {
+  query: string;
+  result: AiRecommendResult;
+  shownPoiIds: string[];
+} | null {
+  try {
+    const raw = sessionStorage.getItem(AI_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      savedAt: number;
+      query: string;
+      result: AiRecommendResult;
+      shownPoiIds: string[];
+    };
+    if (!parsed?.result || Date.now() - parsed.savedAt > AI_SESSION_TTL_MS) return null;
+    return {
+      query: parsed.query || '',
+      result: parsed.result,
+      shownPoiIds: Array.isArray(parsed.shownPoiIds) ? parsed.shownPoiIds : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedAiSession(data: {
+  query: string;
+  result: AiRecommendResult;
+  shownPoiIds: string[];
+}): void {
+  try {
+    sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify({ ...data, savedAt: Date.now() }));
+  } catch {
+    // ignore
+  }
 }
 
 export interface AiStageEvent {

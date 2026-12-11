@@ -781,7 +781,114 @@ app.post('/api/places/amap-enrich', async (c) => {
   return c.json({ matched });
 });
 
-// Node 22 isomorphic AI recommendation endpoint (OpenAI-compat DeepSeek + rule fallback)
+async function invokeNodeOpenAiTool<T>(opts: {
+  systemPrompt: string;
+  userPrompt: string;
+  toolName: string;
+  toolDesc: string;
+  parameters: Record<string, unknown>;
+  maxTokens: number;
+  timeoutMs: number;
+}): Promise<T | null> {
+  if (!AI_BASE_URL || !AI_API_KEY) return null;
+  try {
+    const res = await fetch(`${AI_BASE_URL.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${AI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        temperature: 0.45,
+        max_tokens: opts.maxTokens,
+        reasoning: { effort: 'low' },
+        tools: [
+          {
+            type: 'function',
+            function: {
+              name: opts.toolName,
+              description: opts.toolDesc,
+              parameters: opts.parameters,
+            },
+          },
+        ],
+        tool_choice: { type: 'function', function: { name: opts.toolName } },
+        messages: [
+          { role: 'system', content: opts.systemPrompt },
+          { role: 'user', content: opts.userPrompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{ function?: { arguments?: string } }>;
+        };
+      }>;
+    };
+    const raw =
+      payload.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments ||
+      payload.choices?.[0]?.message?.content ||
+      '';
+    const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```json\s*|```/gi, '').trim();
+    if (!cleaned) return null;
+    try {
+      return JSON.parse(cleaned) as T;
+    } catch {
+      const a = cleaned.indexOf('{');
+      const b = cleaned.lastIndexOf('}');
+      return a !== -1 && b > a ? (JSON.parse(cleaned.slice(a, b + 1)) as T) : null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAmapWeatherNode(
+  district?: string,
+  city?: string
+): Promise<{ city: string; weather: string; temperature: number; humidity?: string; summary: string } | null> {
+  if (!AMAP_WEB_KEY) return null;
+  const target = (district || city || '').trim();
+  if (!target) return null;
+  const key = `weather:${target}`;
+  const hit = LBS_CACHE.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.data as { city: string; weather: string; temperature: number; humidity?: string; summary: string };
+  }
+  try {
+    const res = await fetch(
+      `https://restapi.amap.com/v3/weather/weatherInfo?key=${encodeURIComponent(AMAP_WEB_KEY)}&city=${encodeURIComponent(target)}&extensions=base`,
+      { signal: AbortSignal.timeout(1000) }
+    );
+    const data = (await res.json()) as {
+      status?: string;
+      lives?: Array<{ city?: string; weather?: string; temperature?: string; humidity?: string }>;
+    };
+    const live = data.status === '1' ? data.lives?.[0] : undefined;
+    if (!live?.weather || !live.temperature) return null;
+    const temp = Math.round(Number(live.temperature));
+    if (!Number.isFinite(temp)) return null;
+    const feel = temp <= 10 ? '偏冷适合热汤面' : temp <= 18 ? '微凉适合暖胃面' : temp >= 28 ? '偏热适合清爽拌面/冷面' : '气温舒适';
+    const out = {
+      city: live.city || target,
+      weather: live.weather,
+      temperature: temp,
+      humidity: live.humidity,
+      summary: `${live.city || target} ${live.weather} ${temp}°C（${feel}）`,
+    };
+    LBS_CACHE.set(key, { expiresAt: Date.now() + 1800_000, data: out });
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+// Node 22 isomorphic AI recommendation endpoint (real DeepSeek Tool Calling + rule fallback)
 app.post('/api/ai/recommend', async (c) => {
   if (!TENCENT_LBS_KEY) {
     return c.json({ error: '服务端尚未配置腾讯位置服务密钥（TENCENT_LBS_KEY）' }, 503);
@@ -792,6 +899,14 @@ app.post('/api/ai/recommend', async (c) => {
       location?: { lat: number; lng: number; city?: string; district?: string; landmark?: string };
       localTime?: string;
       excludePoiIds?: string[];
+      tasteSummary?: {
+        favoriteCategories?: string[];
+        topTags?: string[];
+        recentShopNames?: string[];
+        blacklistedShopNames?: string[];
+        blacklistedPoiIds?: string[];
+      };
+      previousContext?: { lastQuery: string; lastKeywords: string[]; lastMaxPrice?: number };
     }>()
     .catch(() => null);
 
@@ -809,19 +924,68 @@ app.post('/api/ai/recommend', async (c) => {
 
   const runNodeWorkflow = async (emit: (event: string, data: unknown) => void) => {
     emit('stage', { step: 'planning', label: '正在读懂你的胃口与当下心情…' });
-    const kwMatch =
+    const weather = await fetchAmapWeatherNode(body.location?.district, body.location?.city);
+
+    const kwFallback =
       query.match(/拉面|牛肉面|重庆小面|拌面|意面|乌冬|米线|酸辣粉|刀削面/)?.[0] || '面馆';
     const priceMatch = query.match(/(\d{2,3})\s*(?:元|块|以内|以下|左右|预算)/);
-    const maxPrice = priceMatch ? Number(priceMatch[1]) : undefined;
+    const maxPriceFallback = priceMatch ? Number(priceMatch[1]) : body.previousContext?.lastMaxPrice;
+
+    const llmPlan = await invokeNodeOpenAiTool<{
+      empathyOpening?: string;
+      noodleConcepts?: Array<{ name: string; reason: string; category: string }>;
+      searchKeywords?: string[];
+      mode?: 'noodle' | 'all';
+      radius?: number;
+      maxPrice?: number;
+    }>({
+      systemPrompt:
+        '你是《麺と私》AI 选面小助手，性格温柔可爱。必须调用 plan_noodle_search 返回共情回应、2~3个面食建议与1~2个地图搜店名词关键词（如拉面/牛肉面/面馆/拌面/意面/乌冬/米线，禁填形容词）。',
+      userPrompt: `位置：${[body.location?.city, body.location?.district, body.location?.landmark].filter(Boolean).join('·') || '附近'}${weather ? `\n实时天气：${weather.summary}` : ''}${body.tasteSummary?.favoriteCategories?.length ? `\n偏好品类：${body.tasteSummary.favoriteCategories.join('/')}` : ''}\n用户说："""${query}"""`,
+      toolName: 'plan_noodle_search',
+      toolDesc: '规划吃面建议与搜店关键词',
+      parameters: {
+        type: 'object',
+        properties: {
+          empathyOpening: { type: 'string' },
+          noodleConcepts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { name: { type: 'string' }, reason: { type: 'string' }, category: { type: 'string' } },
+              required: ['name', 'reason', 'category'],
+            },
+          },
+          searchKeywords: { type: 'array', items: { type: 'string' } },
+          mode: { type: 'string', enum: ['noodle', 'all'] },
+          radius: { type: 'number' },
+          maxPrice: { type: 'number' },
+        },
+        required: ['empathyOpening', 'noodleConcepts', 'searchKeywords'],
+      },
+      maxTokens: 1400,
+      timeoutMs: 11_000,
+    });
+
+    const keywords =
+      Array.isArray(llmPlan?.searchKeywords) && llmPlan.searchKeywords.length > 0
+        ? llmPlan.searchKeywords.map((k) => k.trim()).filter(Boolean).slice(0, 2)
+        : [kwFallback];
+    const mode = llmPlan?.mode === 'all' ? 'all' : 'noodle';
+    const radius = Math.min(5000, Math.max(500, Math.round(Number(llmPlan?.radius) || 2000)));
+    const maxPrice = llmPlan?.maxPrice && Number.isFinite(llmPlan.maxPrice) ? Math.round(llmPlan.maxPrice) : maxPriceFallback;
 
     const plan = {
-      empathyOpening: '收到你的点单啦～帮你结合当下口味和附近口碑挑几家热乎靠谱的馆子！',
-      noodleConcepts: [
-        { name: kwMatch === '面馆' ? '招牌现煮汤面' : `特色${kwMatch}`, reason: '贴合当下想吃的口味', category: 'chinese' },
-      ],
-      searchKeywords: [kwMatch],
-      mode: 'noodle' as const,
-      radius: 2000,
+      empathyOpening:
+        llmPlan?.empathyOpening?.trim() ||
+        '收到你的点单啦～帮你结合当下口味和附近口碑挑几家热乎靠谱的馆子！',
+      noodleConcepts:
+        Array.isArray(llmPlan?.noodleConcepts) && llmPlan.noodleConcepts.length > 0
+          ? llmPlan.noodleConcepts.slice(0, 3)
+          : [{ name: kwFallback === '面馆' ? '招牌现煮汤面' : `特色${kwFallback}`, reason: '贴合当下想吃的口味', category: 'chinese' }],
+      searchKeywords: keywords,
+      mode: mode as 'noodle' | 'all',
+      radius,
       maxPrice,
       mustBeOpenNow: true,
       preferSoloFriendly: /一个人|一人食/.test(query),
@@ -833,22 +997,23 @@ app.post('/api/ai/recommend', async (c) => {
     const planMs = Date.now() - t0;
     emit('plan', plan);
 
-    emit('stage', { step: 'searching', label: `正在搜附近「${kwMatch}」并核对高德口碑…` });
+    emit('stage', { step: 'searching', label: `正在搜附近「${keywords.join(' / ')}」并核对高德口碑…` });
     const tTools = Date.now();
+    const primaryKw = keywords[0] || '面馆';
     const qs = new URLSearchParams({
-      keyword: kwMatch,
-      boundary: `nearby(${lat},${lng},2000,1)`,
+      keyword: primaryKw,
+      boundary: `nearby(${lat},${lng},${radius},1)`,
       filter: 'category=美食',
       orderby: '_distance',
-      page_size: '12',
+      page_size: '14',
       page_index: '1',
       key: TENCENT_LBS_KEY,
     });
     const amapParams = new URLSearchParams({
       location: `${lng.toFixed(6)},${lat.toFixed(6)}`,
-      keywords: kwMatch,
+      keywords: primaryKw,
       types: '050000',
-      radius: '2000',
+      radius: String(radius),
       sortrule: 'distance',
       show_fields: 'business,photos',
       page_size: '25',
@@ -868,51 +1033,145 @@ app.post('/api/ai/recommend', async (c) => {
           _distance?: number;
           ad_info?: { city?: string; district?: string };
         }>;
-      }>(`https://apis.map.qq.com/ws/place/v1/search?${qs.toString()}`, `ai-t:${lat.toFixed(3)},${lng.toFixed(3)}:${kwMatch}`, 300_000),
-      queryAmapNode(amapParams, `ai-a:${lat.toFixed(3)},${lng.toFixed(3)}:${kwMatch}`, 600_000),
+      }>(`https://apis.map.qq.com/ws/place/v1/search?${qs.toString()}`, `ai-t:${lat.toFixed(3)},${lng.toFixed(3)}:${primaryKw}:${radius}`, 300_000),
+      queryAmapNode(amapParams, `ai-a:${lat.toFixed(3)},${lng.toFixed(3)}:${primaryKw}:${radius}`, 600_000),
     ]);
 
-    const excluded = new Set(body.excludePoiIds ?? []);
-    const pois = (tRes.data ?? []).filter((p) => !excluded.has(p.id));
-    const toolsMs = Date.now() - tTools;
-
-    emit('stage', { step: 'ranking', label: `已核验 ${pois.length} 家真店，正在挑出最合拍的几家…` });
-    const picks = pois.slice(0, 4).map((poi, idx) => {
-      const amap = matchAmapPoiNode(poi.title, poi.location.lat, poi.location.lng, aPois);
-      const dist = Math.round(poi._distance ?? 0);
-      return {
-        poiId: poi.id,
-        matchScore: Math.max(78, 95 - idx * 4),
-        badge: idx === 0 ? '最合当下胃口' : amap?.rating && amap.rating >= 4.4 ? '高德高分' : '附近顺路',
-        suggestedDish: amap?.tags[0] ? `招牌${amap.tags[0]}` : '店里招牌面',
-        reason: `距你 ${dist < 1000 ? `${dist}m` : `${(dist / 1000).toFixed(1)}km`}${amap?.rating ? `，高德 ${amap.rating} 分` : ''}${amap?.cost ? `，人均约 ¥${amap.cost}` : ''}，热乎吃碗面正合适。`,
-        openStatus: 'unknown' as const,
-        inWishList: false,
-        place: {
+    const excluded = new Set([...(body.excludePoiIds ?? []), ...(body.tasteSummary?.blacklistedPoiIds ?? [])]);
+    const blacklistedNames = new Set(
+      (body.tasteSummary?.blacklistedShopNames ?? []).map((n) => normalizeCoreTitleNode(n)).filter(Boolean)
+    );
+    const hydrated = (tRes.data ?? [])
+      .filter((p) => !excluded.has(p.id) && !blacklistedNames.has(normalizeCoreTitleNode(p.title)))
+      .slice(0, 12)
+      .map((poi) => {
+        const amap = matchAmapPoiNode(poi.title, poi.location.lat, poi.location.lng, aPois);
+        return {
           id: poi.id,
           title: poi.title,
           address: poi.address,
           tel: poi.tel || undefined,
           category: poi.category,
-          distance: dist,
+          distance: Math.round(poi._distance ?? 0),
           location: poi.location,
           city: poi.ad_info?.city,
           district: poi.ad_info?.district,
-          communityStats: { reviewCount: 0, avgScore: null, topTags: [] },
+          communityStats: { reviewCount: 0, avgScore: null, topTags: [] as string[] },
           amap: amap ?? undefined,
-        },
-      };
-    });
+        };
+      });
+    const toolsMs = Date.now() - tTools;
 
+    emit('stage', { step: 'ranking', label: `已核验 ${hydrated.length} 家真店，正在挑出最合拍的几家…` });
+    const tRank = Date.now();
+    const compact = hydrated.map((p) => ({
+      id: p.id,
+      title: p.title,
+      distanceM: p.distance,
+      amapRating: p.amap?.rating ?? null,
+      costYuan: p.amap?.cost ?? null,
+      openTime: p.amap?.openTime ?? null,
+      tags: p.amap?.tags ?? [],
+    }));
+    const llmRank =
+      compact.length > 0
+        ? await invokeNodeOpenAiTool<{
+            summaryTip?: string;
+            picks?: Array<{ poiId: string; matchScore: number; badge: string; suggestedDish: string; reason: string }>;
+            followUpChips?: string[];
+          }>({
+            systemPrompt:
+              '从真实候选门店中精选3~5家最贴合用户需求的门店，调用 emit_recommendations 输出。每条 poiId 必须严格复制自候选列表 id，禁止编造。',
+            userPrompt: `用户原话："""${query}"""${weather ? `\n天气：${weather.summary}` : ''}${maxPrice ? `\n预算上限：¥${maxPrice}` : ''}\n候选门店：${JSON.stringify(compact)}`,
+            toolName: 'emit_recommendations',
+            toolDesc: '输出精选推荐门店列表',
+            parameters: {
+              type: 'object',
+              properties: {
+                summaryTip: { type: 'string' },
+                picks: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      poiId: { type: 'string' },
+                      matchScore: { type: 'number' },
+                      badge: { type: 'string' },
+                      suggestedDish: { type: 'string' },
+                      reason: { type: 'string' },
+                    },
+                    required: ['poiId', 'matchScore', 'badge', 'suggestedDish', 'reason'],
+                  },
+                },
+                followUpChips: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['summaryTip', 'picks', 'followUpChips'],
+            },
+            maxTokens: 2200,
+            timeoutMs: 12_000,
+          })
+        : null;
+    const rankMs = Date.now() - tRank;
+
+    const placeById = new Map(hydrated.map((p) => [p.id, p]));
+    const usedIds = new Set<string>();
+    const picks: Array<{
+      poiId: string;
+      matchScore: number;
+      badge: string;
+      suggestedDish: string;
+      reason: string;
+      openStatus: 'unknown';
+      inWishList: boolean;
+      place: (typeof hydrated)[number];
+    }> = [];
+
+    for (const rawPick of llmRank?.picks ?? []) {
+      const place = placeById.get(rawPick.poiId);
+      if (!place || usedIds.has(place.id)) continue;
+      usedIds.add(place.id);
+      picks.push({
+        poiId: place.id,
+        matchScore: Math.max(60, Math.min(99, Math.round(Number(rawPick.matchScore) || 88))),
+        badge: (rawPick.badge || '精选推荐').slice(0, 10),
+        suggestedDish: (rawPick.suggestedDish || '店里招牌面').slice(0, 28),
+        reason: (rawPick.reason || '很贴合你当下的口味需求。').slice(0, 110),
+        openStatus: 'unknown',
+        inWishList: false,
+        place,
+      });
+    }
+
+    for (let i = 0; i < hydrated.length && picks.length < Math.min(4, hydrated.length); i += 1) {
+      const place = hydrated[i];
+      if (usedIds.has(place.id)) continue;
+      usedIds.add(place.id);
+      picks.push({
+        poiId: place.id,
+        matchScore: Math.max(76, 94 - picks.length * 4),
+        badge: picks.length === 0 ? '最合当下胃口' : place.amap?.rating && place.amap.rating >= 4.4 ? '高德高分' : '附近顺路',
+        suggestedDish: place.amap?.tags[0] ? `招牌${place.amap.tags[0]}` : '店里招牌面',
+        reason: `距你 ${place.distance < 1000 ? `${place.distance}m` : `${(place.distance / 1000).toFixed(1)}km`}${place.amap?.rating ? `，高德 ${place.amap.rating} 分` : ''}${place.amap?.cost ? `，人均约 ¥${place.amap.cost}` : ''}，热乎吃碗面正合适。`,
+        openStatus: 'unknown',
+        inWishList: false,
+        place,
+      });
+    }
+
+    const usedLlm = Boolean(llmPlan || llmRank);
     const result = {
       plan,
-      summaryTip: '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～',
+      weather: weather ?? undefined,
+      summaryTip: llmRank?.summaryTip?.trim() || '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～',
       picks,
-      followUpChips: ['换更近一点的', '预算再低一点', '换个口味看看'],
-      provider: (AI_BASE_URL && AI_API_KEY ? 'primary' : 'fallback') as 'primary' | 'fallback',
-      modelName: AI_BASE_URL && AI_API_KEY ? AI_MODEL : 'rule-fallback',
-      candidateCount: pois.length,
-      timingMs: { plan: planMs, tools: toolsMs, rank: 10, total: Date.now() - t0 },
+      followUpChips:
+        Array.isArray(llmRank?.followUpChips) && llmRank.followUpChips.length > 0
+          ? llmRank.followUpChips.slice(0, 3)
+          : ['换更近一点的', '预算再低一点', '换个口味看看'],
+      provider: (usedLlm ? 'primary' : 'fallback') as 'primary' | 'fallback',
+      modelName: usedLlm ? AI_MODEL : 'rule-fallback',
+      candidateCount: hydrated.length,
+      timingMs: { plan: planMs, tools: toolsMs, rank: rankMs, total: Date.now() - t0 },
     };
     emit('result', result);
     emit('done', {});

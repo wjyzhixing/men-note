@@ -89,6 +89,7 @@ async function callOpenAiCompatTool<T>(
         model,
         temperature: 0.45,
         max_tokens: opts.maxTokens,
+        reasoning: { effort: 'low' },
         tools: [opts.tool],
         tool_choice: {
           type: 'function',

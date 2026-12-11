@@ -25,6 +25,8 @@ import { apiRegeoLocation } from '../services/api';
 import {
   buildLocalTasteSummary,
   getLocalHmTime,
+  loadCachedAiSession,
+  saveCachedAiSession,
   streamAiNoodleRecommend,
   toAiLocation,
   type AiOpenStatus,
@@ -32,7 +34,12 @@ import {
   type AiSearchPlan,
   type AiStageEvent,
 } from '../services/ai';
-import { copyToClipboard, formatDistance, getCurrentGpsPosition } from '../utils/location';
+import {
+  copyToClipboard,
+  formatDistance,
+  getCurrentGpsPosition,
+  loadCachedNearbyState,
+} from '../utils/location';
 import { BowlScoreIcon } from './icons/NoodleIcons';
 
 interface AiNoodleSheetProps {
@@ -100,17 +107,22 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
   onAddWishFromPlace,
   onShowToast,
 }) => {
-  const [location, setLocation] = useState<ResolvedLocation | null>(initialLocation ?? null);
+  const cachedAiRef = useRef(loadCachedAiSession());
+  const cachedAi = cachedAiRef.current;
+
+  const [location, setLocation] = useState<ResolvedLocation | null>(
+    () => initialLocation ?? loadCachedNearbyState<NearbyPlace, ResolvedLocation>()?.location ?? null
+  );
   const [locating, setLocating] = useState(false);
 
-  const [queryInput, setQueryInput] = useState('');
+  const [queryInput, setQueryInput] = useState(cachedAi?.query ?? '');
   const [running, setRunning] = useState(false);
   const [currentStage, setCurrentStage] = useState<AiStageEvent | null>(null);
   const [livePlan, setLivePlan] = useState<AiSearchPlan | null>(null);
-  const [result, setResult] = useState<AiRecommendResult | null>(null);
+  const [result, setResult] = useState<AiRecommendResult | null>(cachedAi?.result ?? null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastSubmittedQuery, setLastSubmittedQuery] = useState('');
-  const [shownPoiIds, setShownPoiIds] = useState<string[]>([]);
+  const [lastSubmittedQuery, setLastSubmittedQuery] = useState(cachedAi?.query ?? '');
+  const [shownPoiIds, setShownPoiIds] = useState<string[]>(cachedAi?.shownPoiIds ?? []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addingWishId, setAddingWishId] = useState<string | null>(null);
 
@@ -240,9 +252,11 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
               setResult(finalRes);
               setCurrentStage(null);
               const ids = finalRes.picks.map((p) => p.poiId);
-              setShownPoiIds((prev) =>
-                opts?.excludeIds ? Array.from(new Set([...prev, ...ids])) : ids
-              );
+              setShownPoiIds((prev) => {
+                const nextIds = opts?.excludeIds ? Array.from(new Set([...prev, ...ids])) : ids;
+                saveCachedAiSession({ query: clean, result: finalRes, shownPoiIds: nextIds });
+                return nextIds;
+              });
             },
             onError: (msg) => setErrorMsg(msg),
           },
@@ -469,9 +483,16 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
                 <div className="w-7 h-7 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] flex items-center justify-center shrink-0 mt-0.5">
                   <Sparkles size={13} className="text-[#E47D55]" />
                 </div>
-                <p className="text-[13px] leading-relaxed text-[#3B2F2A] font-medium">
-                  {displayPlan.empathyOpening}
-                </p>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-[13px] leading-relaxed text-[#3B2F2A] font-medium">
+                    {displayPlan.empathyOpening}
+                  </p>
+                  {result?.weather && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF5F7] border border-[#C6DEE6] px-2.5 py-0.5 text-[10.5px] font-medium text-[#2E6B84]">
+                      🌤️ {result.weather.city} · {result.weather.weather} {result.weather.temperature}°C
+                    </span>
+                  )}
+                </div>
               </div>
 
               {displayPlan.noodleConcepts.length > 0 && (
