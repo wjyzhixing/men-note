@@ -2,18 +2,18 @@
 
 <img src="public/favicon.svg" width="96" height="96" alt="麺と私 · 吃面手账 Logo" />
 
-# 麺と私 · 吃面手账（MenNote · v3.0）
+# 麺と私 · 吃面手账（MenNote · v3.2）
 
 **把热气腾腾的每一碗，写进生活里。**
 
 灵感来自电影《花束般的恋爱》中八谷绢的个人拉面博客《麺と女子大生》——<br/>
-一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **随手记面 · Canvas 高清打卡海报 · 腾讯+高德双源附近找面 · AI Workflow+Tools 选面小助手 · 跨手机云端同步** 于一体。
+一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **随手记面 · Canvas 高清打卡海报 · 腾讯+高德双源附近找面 · 站内暖色交互地图与多模式路线规划 · AI Workflow+Tools 实时天气选面 · 跨手机云端同步** 于一体。
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.0-E47D55?style=flat-square" alt="Version v3.0" />
+  <img src="https://img.shields.io/badge/Version-v3.2-E47D55?style=flat-square" alt="Version v3.2" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20TS-3B2F2A?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/AI-Workflow%20%2B%20Tools%20SSE-C65B32?style=flat-square" alt="AI Workflow + Tools" />
-  <img src="https://img.shields.io/badge/LBS-Tencent%20%2B%20Amap%20v5-E2AC44?style=flat-square" alt="Tencent + Amap" />
+  <img src="https://img.shields.io/badge/LBS-AMap%202.0%20%2B%20Routing-E2AC44?style=flat-square" alt="AMap 2.0 + Routing" />
   <img src="https://img.shields.io/badge/iOS-PWA%20Offline%20First-7F9E82?style=flat-square&logo=apple&logoColor=white" alt="iOS PWA" />
   <img src="https://img.shields.io/badge/Cloud-Cloudflare%20D1%20%7C%20Sealos-D98892?style=flat-square" alt="Cloudflare | Sealos" />
 </p>
@@ -77,11 +77,13 @@
 
 ---
 
-## ✨ 核心特性（v1.0 → v3.0 演进全览）
+## ✨ 核心特性（v1.0 → v3.2 演进全览）
 
 | 模块 | 版本 | 亮点细节 |
 | :--- | :--- | :--- |
-| **AI 选面小助手（Workflow + Tools）** | `v3.0` | 说出当下心情、预算、人数或忌口，**4 阶段确定性工作流**实时 SSE 推送进度：先给温柔共情与面类建议，再并发调用 **个人手账口味 DNA（防连吃重复 + 自动剔除避雷黑名单 + 关联想吃清单）+ 腾讯搜店 + 高德评分/营业状态 + 面友口碑**，零幻觉精选 3~5 家附近真店卡片；内置 **DeepSeek 主模型 + Cloudflare Workers AI（免费日额）+ 本地规则引擎** 三重高可用兜底，支持「换一批 / 更近点 / 预算更低」一键微调 |
+| **站内交互地图与多模式路线规划** | `v3.2` | 接入 **高德 JS API 2.0 马卡龙暖色调底图**（经 Worker `/_AMapService/*` 官方安全代理注入 `jscode`，安全密钥绝不暴露前端）；「附近找面」支持 **列表 / 地图双视图切换**（手账风面碗气泡标点 + 底部迷你店铺卡，零额外 POI 配额）；门店详情内嵌 **步行 / 骑行 / 公交地铁 / 驾车** 站内路线规划（腾讯主通道 + 高德兜底 + 边缘/前端双层缓存），直观呈现耗时、票价、地铁出入口、地图路径折线与逐段文字指引 |
+| **实时天气融合 + 极速性能架构** | `v3.1` | AI 工作流新增 **高德实时天气工具**（30 分钟边缘缓存），结合当下阴晴冷暖动态推荐热汤面/凉拌面；启用 DeepSeek 低思考开销模式，SSE 全程缩短至 ~8.6s；「附近」与「AI 推荐」均支持 `sessionStorage` 切页零延迟恢复；前端 8 大重型模块 `React.lazy` 懒加载分包，主包由 556 KB 降至 282 KB，并配备暖纸风全局 `ErrorBoundary` |
+| **AI 选面小助手（Workflow + Tools）** | `v3.0–3.1` | 说出当下心情、预算、人数或忌口，**4 阶段确定性工作流**实时 SSE 推送进度：先给温柔共情与面类建议，再并发调用 **个人手账口味 DNA（防连吃重复 + 自动剔除避雷黑名单 + 关联想吃清单）+ 高德实时天气 + 腾讯搜店 + 高德评分/营业状态 + 面友口碑**，零幻觉精选 3~5 家附近真店卡片；内置 **DeepSeek 主模型 + Cloudflare Workers AI（免费日额）+ 本地规则引擎** 三重高可用兜底，支持「换一批 / 更近点 / 预算更低」一键微调 |
 | **附近面馆雷达（腾讯 + 高德双源融合）** | `v2.0–2.1` | 接入腾讯位置服务（GPS 定位与本地零配额 WGS-84→GCJ-02 纠偏 / IP 兜底 / 热门商圈切换）并并行融合高德 Web 服务 v5，直接展示 **高德 ★ 评分、人均消费、营业时间、招牌标签与门店实拍图**；采用 **JS `Promise.race` 1.3s 硬熔断 + 后台静默补全**，彻底消除跨境 20 秒长尾卡顿；支持 **一键复制店名 / 地址 / 复制约饭** 与苹果/高德/腾讯地图导航 |
 | **多平台口碑与全网评价直达** | `v2.1` | 门店详情抽屉并排对照 **高德地图口碑** 与 **麺と私匿名面友评分**（含回头率、四维均分与高频标签），并提供一键直达 **大众点评 / 小红书 / 美团 / 高德详情页** 查看全网真实文字评价与晒图 |
 | **可爱日系暖纸手账体验** | `v1.0–2.2` | 暖白纸感背景（`#FAF6F0`）+ 溏心蛋暖橘（`#E47D55`）配色；标题升级免费商用可爱圆润中文字体 **站酷快乐体（`HappyZcool-2016`）**（`unicode-range` 异步分包零阻塞 + Workbox 离线缓存）；配定制手绘 SVG 图标、和纸胶带、胶片轻滤镜与 **手账流 / 拍立得墙** 双视图切换 |
@@ -174,10 +176,10 @@ flowchart TD
         CFWorker --> D1 & WAI
     end
 
-    subgraph External["🌐 外部开放服务（全部由 Worker Secret 代理）"]
-        QQ["腾讯位置服务 LBS<br/>逆地理 / 商圈 / 附近搜店"]
-        Amap["高德 Web服务 v5<br/>评分 / 人均 / 营业时间 / 实拍图"]
-        DeepSeek["DeepSeek OpenAI 兼容 API<br/>AI 选面主推理引擎"]
+    subgraph External["🌐 外部开放服务（全部由 Worker Secret / 安全代理鉴权）"]
+        QQ["腾讯位置服务 LBS<br/>逆地理 / 商圈 / 附近搜店 / 多模式路线规划"]
+        Amap["高德 Web服务 v5 & JS API 2.0<br/>评分 / 实时天气 / 马卡龙底图 (/_AMapService 安全代理)"]
+        DeepSeek["DeepSeek OpenAI 兼容 API<br/>AI 选面主推理引擎 (low-effort 提速)"]
     end
 
     subgraph ServerA["🇨🇳 国内直连容器（Sealos / Docker）"]
@@ -197,8 +199,11 @@ flowchart TD
 men-note/
 ├── src/                               # 前端 React 19 + TypeScript PWA
 │   ├── components/
-│   │   ├── AiNoodleSheet.tsx          # v3.0 AI 选面小助手暖纸抽屉（SSE 进度 + 真店卡片 + 追问微调）
-│   │   ├── PlaceDetailSheet.tsx       # v2.1 店铺探店档案（实拍画廊 + 双平台评分对照 + 全网评价直达）
+│   │   ├── AiNoodleSheet.tsx          # v3.0–3.1 AI 选面小助手暖纸抽屉（SSE 进度 + 实时天气胶囊 + 真店卡片）
+│   │   ├── PlaceDetailSheet.tsx       # v2.1–3.2 店铺探店档案（实拍画廊 + 站内地图路线 + 双平台评分对照）
+│   │   ├── PlaceRoutePanel.tsx        # v3.2 站内多模式路线规划面板（步行/骑行/公交地铁/驾车 + 逐段指引）
+│   │   ├── NoodleMapView.tsx          # v3.2 手账风高德 2.0 交互地图组件（马卡龙底图 + 面碗标点 + 路线折线）
+│   │   ├── ErrorBoundary.tsx          # v3.1 暖纸风全局错误兜底恢复页
 │   │   ├── BottomNav.tsx              # 5 栏对称底部导航（面账 / 附近 / + 记一碗 / 清单 / 我的）
 │   │   ├── EntryFormSheet.tsx         # 记一碗表单（含「选附近面馆」与匿名公开评价开关）
 │   │   ├── EntryDetailView.tsx        # 博客风详情页（含地址复制与地图导航）
@@ -207,11 +212,11 @@ men-note/
 │   │   └── icons/NoodleIcons.tsx      # 全套定制手绘 SVG 图标与橡皮印章
 │   ├── pages/
 │   │   ├── JournalHome.tsx            # 面账首页（手账流 / 拍立得墙 + AI 荐面快捷栏）
-│   │   ├── NearbyPage.tsx             # 附近找面雷达（定位 / 商圈 / 高德口碑 / 静默补全）
+│   │   ├── NearbyPage.tsx             # 附近找面雷达（列表/地图双视图 + 会话缓存 + 高德口碑）
 │   │   └── PavilionPage.tsx           # 想吃清单 + 我的面食小馆（统计 / 红黑榜 / 勋章 / 备份）
 │   ├── db/                            # Dexie IndexedDB v3 封装与《花束》风示例手账
-│   ├── services/                      # api.ts、sync.ts（LWW 双向同步）、ai.ts（SSE 流式解析）
-│   └── utils/                         # location.ts（复制/定位/导航/全网评价外链）、posterRenderer.ts、image.ts
+│   ├── services/                      # api.ts（含路线缓存）、sync.ts（LWW 双向同步）、ai.ts（SSE 流式解析）
+│   └── utils/                         # amapLoader.ts（高德安全代理加载器）、location.ts、posterRenderer.ts、image.ts
 ├── worker/                            # Cloudflare Workers + D1 + Workers AI 主后端
 │   ├── migrations/
 │   │   ├── 0001_init.sql              # 基础用户、手账、清单、照片表结构
@@ -249,6 +254,8 @@ pnpm install
 cat > .dev.vars << 'EOF'
 TENCENT_LBS_KEY=你的腾讯位置服务Key
 AMAP_WEB_KEY=你的高德Web服务Key
+AMAP_JS_KEY=你的高德Web端JSKey
+AMAP_JS_SECURITY_CODE=你的高德Web端安全密钥
 AI_BASE_URL=https://你的OpenAI兼容接口/v1
 AI_API_KEY=你的模型APIKey
 AI_MODEL=deepseek-v4.1-flash
@@ -269,6 +276,8 @@ pnpm db:migrate:remote
 # 加密写入线上 Worker Secrets（密钥永不进代码库）
 npx wrangler secret put TENCENT_LBS_KEY
 npx wrangler secret put AMAP_WEB_KEY
+npx wrangler secret put AMAP_JS_KEY
+npx wrangler secret put AMAP_JS_SECURITY_CODE
 npx wrangler secret put AI_BASE_URL
 npx wrangler secret put AI_API_KEY
 npx wrangler secret put AI_MODEL

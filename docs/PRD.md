@@ -1,11 +1,11 @@
 # 《麺と私 · 吃面手账》产品需求文档（PRD）
 
-> **版本**：v2.1（新增「腾讯 + 高德双源口碑评分融合」+「全网真实评价一键直达」）  
+> **版本**：v3.2（新增「站内交互地图 + 多模式路线规划」与「高德 JS API 2.0 安全代理」）  
 > **目标形态**：iOS 移动端优先 Web App / PWA（支持 Safari「添加到主屏幕」离线类原生体验）  
-> **主开发架构**：Cloudflare Workers + D1（兼容 Node 22 SQLite Docker 容器一键部署）  
-> **位置与口碑服务**：腾讯位置服务 WebService API + 高德 Web服务 v5 API（后端 Secret 安全代理鉴权）  
+> **主开发架构**：Cloudflare Workers + D1 + Workers AI（兼容 Node 22 SQLite Docker 容器一键部署）  
+> **位置与地图服务**：腾讯位置服务 WebService API（搜店/定位/路线主通道）+ 高德 Web服务 v5（口碑/天气/路线兜底）+ 高德 JS API 2.0（马卡龙手账风交互底图，经 `/_AMapService/*` 安全代理鉴权）  
 > **灵感来源**：电影《花束般的恋爱》中八谷绢的个人拉面博客《麺と女子大生》  
-> **核心定位**：温柔可爱的日系文艺手账风个人面食打分本，集 **随手记面 + 打卡海报 + 附近找面馆/看评分 + 一键复制地址店名 + 跨手机云端同步** 于一体。
+> **核心定位**：温柔可爱的日系文艺手账风个人面食打分本，集 **随手记面 + 打卡海报 + 附近找面地图与站内路线规划 + AI 实时天气选面 + 跨手机云端同步** 于一体。
 
 ---
 
@@ -18,6 +18,8 @@
 | **v2.0** | **2026-12-10** | **接入腾讯位置服务（LBS），新增「附近」模块：精准定位搜附近面馆/餐馆、自有与匿名面友双轨评价评分、一键复制店名/地址/约饭文案、一键导航、记面联动选店及 Cloudflare Secret 安全代理架构** |
 | **v2.1** | **2026-12-10** | **接入高德 Web服务 v5（AMAP_WEB_KEY Secret），并行融合高德评分、人均消费、营业时间、招牌标签与门店实拍图，支持「评分最高」按真实口碑排序，并在门店详情页新增「多平台口碑对照 + 大众点评/小红书/美团/高德一键直达看真实评价」** |
 | **v3.0** | **2026-12-10** | **上线「AI 选面小助手（Workflow + Tools）」：4 阶段流式工作流（DeepSeek 主模型 + Cloudflare Workers AI + 本地规则三重兜底），结合个人手账避雷/想吃清单、腾讯搜店、高德评分/营业状态零幻觉推荐附近真店卡片，详见 [AI_RECOMMEND_DESIGN.md](./AI_RECOMMEND_DESIGN.md)** |
+| **v3.1** | **2026-12-11** | **性能与体验升级：AI 新增高德实时天气工具与 `low` 思考档位提速；附近页与 AI 推荐增加 `sessionStorage` 切页零延迟缓存；前端 8 个重型模块 `React.lazy` 懒加载拆包（主包 556KB → 282KB）；新增暖纸风全局 `ErrorBoundary`；Node 服务端 AI 对齐真实工具调用** |
+| **v3.2** | **2026-12-11** | **新增基础 LBS 站内交互地图与多模式路线规划：接入高德 JS API 2.0 马卡龙暖色调地图（Worker `/_AMapService/*` 安全代理 `jscode` 零前端暴露），新增「附近找面」列表/地图双视图切换与门店详情页「怎么过去」4 模式路线规划（步行/骑行/公交地铁/驾车），腾讯主通道 + 高德兜底 + 边缘与前端双层缓存** |
 
 ---
 
@@ -150,6 +152,19 @@ flowchart LR
    - 展示该店综合均分（手绘面碗 + 大数字）、总评价人数、四维风味平均条形图（面条/汤酱/配菜/氛围）、热门风味标签云；
    - **评价列表**：优先置顶「我的打卡记录」（点击可直接进手账详情/生成海报），下方按时间倒序展示其他面友公开分享的匿名短评（脱敏昵称、吃过的面名、总分、二刷意愿、印章、标签、碎碎念与日期）。
 
+### 3.6 站内交互地图与多模式路线规划（v3.2 新增）
+
+1. **「附近找面」列表 / 地图双视图切换**：
+   - 在附近页结果统计栏右侧提供 `列表 | 地图` 分段切换开关；切入地图模式时直接复用当前已检索出的面馆列表（**零额外 POI 搜索配额消耗**）。
+   - 采用高德 JS API 2.0 内置 **马卡龙暖色调底图（`amap://styles/macaron`）**，渲染绿色「我的位置」圆点与手账风面碗评分气泡标点（`🍜 4.6★`）；点选标点自动高亮并在地图下方展示迷你门店卡片（支持左右切店、一键「怎么过去」、进详情或去打分）。
+2. **门店详情页内嵌「怎么过去 · 地图与路线」**：
+   - 无论从「附近列表」「附近地图」还是「AI 选面结果」点开门店详情，均内置 **步行 / 骑行 / 公交地铁 / 驾车** 4 种出行方式切换栏（距离 > 1.8km 默认公交地铁，其余默认步行）。
+   - 按需请求 `/api/places/route` 并绘制真实路径折线（步行暖橘虚线、公交地铁抹茶绿实线、骑行暖琥珀实线、驾车深橘实线），同时展示预计耗时、距离、公交参考票价、地铁上下车站与出入口信息、可折叠逐段中文走法指引；底部保留一键跳转苹果/高德/腾讯地图开启实时语音导航。
+   - 当用户选择公交地铁但目的地很近无需换乘时，自动温和降级展示步行路线并给出暖心提示。
+3. **地图安全代理与配额保护**：
+   - 高德 Web 端安全密钥 `AMAP_JS_SECURITY_CODE` 仅存于 Cloudflare Worker Secret / 容器环境变量，前端启动高德 SDK 前配置 `window._AMapSecurityConfig = { serviceHost: origin + '/_AMapService' }`，由同源服务端 `/_AMapService/*` 安全补全 `jscode` 转发至高德官方域名，并加入 Workbox `navigateFallbackDenylist` 防止 PWA Service Worker 拦截。
+   - 同一路线在前端内存缓存 10 分钟、Worker 边缘缓存 5 分钟，避免反复切换出行方式浪费额度。
+
 ---
 
 ## 4. 视觉与交互设计规范
@@ -200,6 +215,11 @@ flowchart TD
 | `GET /api/places/geocode` | 手动商圈/地名转坐标 | `?address=静安寺&region=上海` → 返回 `{ lat, lng, title, city, district }` |
 | `GET /api/places/nearby` | 搜索附近面馆/餐馆 + 聚合评分 | `?lat=&lng=&coordType=gcj02&keyword=面&mode=noodle\|all&radius=2000&page=1&pageSize=15`；携带可选 `Authorization` 头时会同时返回每家店的 `myStats` 与全站 `communityStats` |
 | `GET /api/places/:poiId/reviews` | 查询单店聚合评分与面友评价列表 | `?shopName=`（兼容按店名回退匹配老记录）；返回 `{ summary, myEntries, publicReviews }` |
+| `POST /api/places/amap-enrich` | 高德超时静默补全 | 传入当前页门店摘要列表，在独立请求中静默回填高德评分、人均、营业时间与实拍图 |
+| `GET /api/places/route` | 多模式站内路线规划（v3.2） | `?fromLat=&fromLng=&toLat=&toLng=&mode=walking\|bicycling\|transit\|driving&city=`；腾讯主通道 + 高德自动兜底 + 5 分钟缓存，返回 `{ distance, durationMin, fareYuan, summary, steps, segments }` |
+| `GET /api/config/map` | 前端地图运行时安全配置（v3.2） | 返回 `{ mapEnabled, amapJsKey, serviceHostPath }`，不包含任何安全密钥 |
+| `ALL /_AMapService/*` | 高德 JS API 2.0 安全代理（v3.2） | 白名单转发 `/v4/map/styles`（至 `webapi.amap.com`）与 `/v3|/v4|/v5|/service/*`（至 `restapi.amap.com`），仅在服务端注入 `jscode` |
+| `POST /api/ai/recommend` | AI 选面小助手 SSE 流式接口（v3.0–3.1） | 4 阶段确定性 Workflow + 实时天气 + 并发 Tools，详见 [AI_RECOMMEND_DESIGN.md](./AI_RECOMMEND_DESIGN.md) |
 
 ---
 

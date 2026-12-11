@@ -14,11 +14,13 @@ import {
   matchAmapPoi,
   queryAmapNearby,
   queryAmapSingleShop,
+  queryPlaceRoute,
   queryTencentIpLocation,
   queryTencentNearby,
   queryTencentRegeo,
   queryTencentSuggestions,
   wgs84ToGcj02,
+  type RouteMode,
 } from './places';
 import { getPhotoMedia, parseDataUrlImage, putPhotoMedia } from './storage';
 import type {
@@ -57,9 +59,74 @@ app.get('/api/health', (c) => {
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
     amapEnabled: Boolean(c.env.AMAP_WEB_KEY),
+    mapEnabled: Boolean(c.env.AMAP_JS_KEY && c.env.AMAP_JS_SECURITY_CODE),
     aiEnabled: Boolean((c.env.AI_BASE_URL && c.env.AI_API_KEY) || c.env.AI),
     time: Date.now(),
   });
+});
+
+// Runtime safe Amap JS API 2.0 config (never exposes AMAP_JS_SECURITY_CODE to browser)
+app.get('/api/config/map', (c) => {
+  const mapEnabled = Boolean(c.env.AMAP_JS_KEY && c.env.AMAP_JS_SECURITY_CODE);
+  c.header('Cache-Control', 'public, max-age=300');
+  return c.json({
+    mapEnabled,
+    amapJsKey: mapEnabled ? c.env.AMAP_JS_KEY : null,
+    serviceHostPath: '/_AMapService',
+  });
+});
+
+// Official Amap JS API 2.0 security proxy: injects jscode server-side so secret never leaves Worker
+app.all('/_AMapService/*', async (c) => {
+  const jscode = c.env.AMAP_JS_SECURITY_CODE;
+  if (!jscode) {
+    return c.json({ error: 'Map security proxy not configured' }, 503);
+  }
+
+  const incomingUrl = new URL(c.req.url);
+  const subPath = incomingUrl.pathname.replace(/^\/_AMapService/, '') || '/';
+  if (subPath.includes('..') || !/^\/(v3|v4|v5|service)\//.test(subPath)) {
+    return c.json({ error: 'Forbidden proxy path' }, 403);
+  }
+
+  const upstreamHost = subPath.startsWith('/v4/map/styles')
+    ? 'https://webapi.amap.com'
+    : 'https://restapi.amap.com';
+  const targetUrl = new URL(`${upstreamHost}${subPath}`);
+  incomingUrl.searchParams.forEach((value, key) => {
+    if (key !== 'jscode') targetUrl.searchParams.append(key, value);
+  });
+  targetUrl.searchParams.set('jscode', jscode);
+
+  const method = c.req.method.toUpperCase();
+  const init: RequestInit = {
+    method,
+    headers: {
+      'User-Agent': 'MenNote-AMapProxy/3.2',
+    },
+  };
+  if (method !== 'GET' && method !== 'HEAD') {
+    init.body = await c.req.arrayBuffer();
+    const ct = c.req.header('Content-Type');
+    if (ct) (init.headers as Record<string, string>)['Content-Type'] = ct;
+  }
+
+  try {
+    const upstreamResp = await fetch(targetUrl.toString(), init);
+    const respHeaders = new Headers();
+    const contentType = upstreamResp.headers.get('Content-Type');
+    if (contentType) respHeaders.set('Content-Type', contentType);
+    const cacheControl = upstreamResp.headers.get('Cache-Control');
+    if (cacheControl) respHeaders.set('Cache-Control', cacheControl);
+    respHeaders.set('Access-Control-Allow-Origin', '*');
+
+    return new Response(upstreamResp.body, {
+      status: upstreamResp.status,
+      headers: respHeaders,
+    });
+  } catch {
+    return c.json({ error: 'AMap upstream unreachable' }, 502);
+  }
 });
 
 // Lightweight daily per-caller quota guard to protect AI credits on public endpoints
@@ -285,6 +352,48 @@ app.post('/api/places/amap-enrich', async (c) => {
     }
   }
   return c.json({ matched });
+});
+
+// Multi-modal LBS Route Planning (walking / bicycling / transit / driving)
+app.get('/api/places/route', async (c) => {
+  if (!c.env.TENCENT_LBS_KEY && !c.env.AMAP_WEB_KEY) {
+    return c.json({ error: '服务端尚未配置路线规划位置服务密钥' }, 503);
+  }
+
+  const fromLat = Number(c.req.query('fromLat'));
+  const fromLng = Number(c.req.query('fromLng'));
+  const toLat = Number(c.req.query('toLat'));
+  const toLng = Number(c.req.query('toLng'));
+  if (
+    !Number.isFinite(fromLat) ||
+    !Number.isFinite(fromLng) ||
+    !Number.isFinite(toLat) ||
+    !Number.isFinite(toLng)
+  ) {
+    return c.json({ error: '请提供有效的起点和终点经纬度' }, 400);
+  }
+
+  const rawMode = (c.req.query('mode') || 'walking').toLowerCase();
+  const mode: RouteMode =
+    rawMode === 'bicycling' || rawMode === 'transit' || rawMode === 'driving'
+      ? rawMode
+      : 'walking';
+  const city = (c.req.query('city') || '').trim() || undefined;
+
+  const route = await queryPlaceRoute({
+    tencentKey: c.env.TENCENT_LBS_KEY,
+    amapKey: c.env.AMAP_WEB_KEY,
+    mode,
+    from: { lat: fromLat, lng: fromLng },
+    to: { lat: toLat, lng: toLng },
+    city,
+  });
+
+  if (!route) {
+    return c.json({ error: '暂时无法规划该出行方式路线，可切换步行或打开外部地图导航' }, 502);
+  }
+
+  return c.json(route);
 });
 
 // --- v3.0 AI Noodle Sommelier (4-stage Workflow + Tools with SSE streaming) ---

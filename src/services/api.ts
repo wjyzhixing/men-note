@@ -2,10 +2,13 @@ import type {
   CloudUser,
   ExternalAmapInfo,
   LocationSuggestion,
+  MapClientConfig,
   NearbyPlace,
   NoodleEntry,
   PlaceReviewsResponse,
+  PlaceRouteResponse,
   ResolvedLocation,
+  RouteMode,
   WishItem,
 } from '../types/noodle';
 
@@ -243,4 +246,52 @@ export function apiPlaceReviews(
     { method: 'GET' },
     token
   );
+}
+
+let cachedMapConfigPromise: Promise<MapClientConfig> | null = null;
+
+export function apiMapConfig(): Promise<MapClientConfig> {
+  if (!cachedMapConfigPromise) {
+    cachedMapConfigPromise = apiRequest<MapClientConfig>('/api/config/map', {
+      method: 'GET',
+    }).catch((err) => {
+      cachedMapConfigPromise = null;
+      throw err;
+    });
+  }
+  return cachedMapConfigPromise;
+}
+
+const ROUTE_CACHE = new Map<string, { ts: number; data: PlaceRouteResponse }>();
+const ROUTE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export async function apiPlaceRoute(params: {
+  fromLat: number;
+  fromLng: number;
+  toLat: number;
+  toLng: number;
+  mode: RouteMode;
+  city?: string;
+}): Promise<PlaceRouteResponse> {
+  const key = `${params.mode}:${params.fromLat.toFixed(4)},${params.fromLng.toFixed(4)}->${params.toLat.toFixed(4)},${params.toLng.toFixed(4)}`;
+  const cached = ROUTE_CACHE.get(key);
+  if (cached && Date.now() - cached.ts < ROUTE_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const qs = new URLSearchParams({
+    fromLat: String(params.fromLat),
+    fromLng: String(params.fromLng),
+    toLat: String(params.toLat),
+    toLng: String(params.toLng),
+    mode: params.mode,
+  });
+  if (params.city) qs.set('city', params.city);
+
+  const data = await apiRequest<PlaceRouteResponse>(`/api/places/route?${qs.toString()}`, {
+    method: 'GET',
+  });
+  if (ROUTE_CACHE.size > 60) ROUTE_CACHE.clear();
+  ROUTE_CACHE.set(key, { ts: Date.now(), data });
+  return data;
 }

@@ -168,6 +168,8 @@ ensureColumn('wishes', 'lng', 'REAL');
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
 const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
+const AMAP_JS_KEY = process.env.AMAP_JS_KEY || '';
+const AMAP_JS_SECURITY_CODE = process.env.AMAP_JS_SECURITY_CODE || '';
 const AI_BASE_URL = process.env.AI_BASE_URL || '';
 const AI_API_KEY = process.env.AI_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'deepseek-v4.1-flash';
@@ -437,10 +439,294 @@ app.get('/api/health', (c) => {
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
     amapEnabled: Boolean(AMAP_WEB_KEY),
+    mapEnabled: Boolean(AMAP_JS_KEY && AMAP_JS_SECURITY_CODE),
     aiEnabled: Boolean(AI_BASE_URL && AI_API_KEY),
     disk: DATA_DIR,
     time: Date.now(),
   });
+});
+
+app.get('/api/config/map', (c) => {
+  const mapEnabled = Boolean(AMAP_JS_KEY && AMAP_JS_SECURITY_CODE);
+  c.header('Cache-Control', 'public, max-age=300');
+  return c.json({
+    mapEnabled,
+    amapJsKey: mapEnabled ? AMAP_JS_KEY : null,
+    serviceHostPath: '/_AMapService',
+  });
+});
+
+app.all('/_AMapService/*', async (c) => {
+  if (!AMAP_JS_SECURITY_CODE) {
+    return c.json({ error: 'Map security proxy not configured' }, 503);
+  }
+  const incomingUrl = new URL(c.req.url);
+  const subPath = incomingUrl.pathname.replace(/^\/_AMapService/, '') || '/';
+  if (subPath.includes('..') || !/^\/(v3|v4|v5|service)\//.test(subPath)) {
+    return c.json({ error: 'Forbidden proxy path' }, 403);
+  }
+  const upstreamHost = subPath.startsWith('/v4/map/styles')
+    ? 'https://webapi.amap.com'
+    : 'https://restapi.amap.com';
+  const targetUrl = new URL(`${upstreamHost}${subPath}`);
+  incomingUrl.searchParams.forEach((value, key) => {
+    if (key !== 'jscode') targetUrl.searchParams.append(key, value);
+  });
+  targetUrl.searchParams.set('jscode', AMAP_JS_SECURITY_CODE);
+
+  const method = c.req.method.toUpperCase();
+  const init: RequestInit = {
+    method,
+    headers: { 'User-Agent': 'MenNote-AMapProxy/3.2' },
+    signal: AbortSignal.timeout(8000),
+  };
+  if (method !== 'GET' && method !== 'HEAD') {
+    init.body = await c.req.arrayBuffer();
+    const ct = c.req.header('Content-Type');
+    if (ct) (init.headers as Record<string, string>)['Content-Type'] = ct;
+  }
+  try {
+    const upstreamResp = await fetch(targetUrl.toString(), init);
+    const respHeaders = new Headers();
+    const contentType = upstreamResp.headers.get('Content-Type');
+    if (contentType) respHeaders.set('Content-Type', contentType);
+    respHeaders.set('Access-Control-Allow-Origin', '*');
+    return new Response(upstreamResp.body, { status: upstreamResp.status, headers: respHeaders });
+  } catch {
+    return c.json({ error: 'AMap upstream unreachable' }, 502);
+  }
+});
+
+type NodeRouteMode = 'walking' | 'bicycling' | 'transit' | 'driving';
+interface NodeRoutePoint {
+  lat: number;
+  lng: number;
+}
+
+function downsampleNodePoints(pts: NodeRoutePoint[], max = 220): NodeRoutePoint[] {
+  if (pts.length <= max) return pts;
+  const stride = (pts.length - 1) / (max - 1);
+  const out: NodeRoutePoint[] = [];
+  for (let i = 0; i < max - 1; i += 1) out.push(pts[Math.round(i * stride)]);
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+function decompressTencentPolyNode(raw?: number[]): NodeRoutePoint[] {
+  if (!Array.isArray(raw) || raw.length < 2) return [];
+  const coors = raw.slice();
+  for (let i = 2; i < coors.length; i += 1) {
+    coors[i] = Number(coors[i - 2]) + Number(coors[i]) / 1_000_000;
+  }
+  const pts: NodeRoutePoint[] = [];
+  for (let i = 0; i + 1 < coors.length; i += 2) {
+    const lat = Number(coors[i]);
+    const lng = Number(coors[i + 1]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      pts.push({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+    }
+  }
+  return downsampleNodePoints(pts);
+}
+
+function parseAmapPolyNode(str?: string): NodeRoutePoint[] {
+  if (!str) return [];
+  const pts: NodeRoutePoint[] = [];
+  for (const pair of str.split(';')) {
+    const [lngS, latS] = pair.split(',');
+    const lng = Number(lngS);
+    const lat = Number(latS);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      pts.push({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+    }
+  }
+  return downsampleNodePoints(pts);
+}
+
+async function queryPlaceRouteNode(
+  mode: NodeRouteMode,
+  from: NodeRoutePoint,
+  to: NodeRoutePoint,
+  city?: string
+): Promise<Record<string, unknown> | null> {
+  const cacheKey = `route:${mode}:${from.lat.toFixed(4)},${from.lng.toFixed(4)}->${to.lat.toFixed(4)},${to.lng.toFixed(4)}`;
+  const hit = LBS_CACHE.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) return hit.data as Record<string, unknown>;
+
+  if (TENCENT_LBS_KEY) {
+    try {
+      const url = `https://apis.map.qq.com/ws/direction/v1/${mode}/?from=${from.lat.toFixed(6)},${from.lng.toFixed(6)}&to=${to.lat.toFixed(6)},${to.lng.toFixed(6)}&key=${encodeURIComponent(TENCENT_LBS_KEY)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
+      const data = (await res.json()) as {
+        status?: number;
+        result?: { routes?: Array<Record<string, unknown>> };
+      };
+      const route = data.status === 0 ? data.result?.routes?.[0] : undefined;
+      if (route) {
+        if (mode === 'transit') {
+          const steps: Array<Record<string, unknown>> = [];
+          const segments: Array<Record<string, unknown>> = [];
+          const lines: string[] = [];
+          let walkingDistance = 0;
+          let computedFare = 0;
+          for (const seg of (route.steps as Array<Record<string, unknown>> | undefined) ?? []) {
+            const sm = String(seg.mode || '').toUpperCase();
+            if (sm === 'WALKING') {
+              const dist = Math.round(Number(seg.distance ?? 0));
+              walkingDistance += dist;
+              const pts = decompressTencentPolyNode(seg.polyline as number[] | undefined);
+              if (pts.length >= 2) segments.push({ kind: 'walk', label: '步行换乘', points: pts });
+              if (dist > 0) {
+                steps.push({
+                  kind: 'walk',
+                  instruction: `步行 ${dist} 米${seg.duration ? `（约 ${Math.max(1, Math.round(Number(seg.duration)))} 分钟）` : ''}`,
+                  distance: dist,
+                });
+              }
+            } else if (sm === 'TRANSIT') {
+              const line = (seg.lines as Array<Record<string, unknown>> | undefined)?.[0];
+              if (!line) continue;
+              const title = String(line.title || '公交/地铁').trim();
+              lines.push(title);
+              if (typeof line.price === 'number' && line.price > 0) computedFare += line.price;
+              const pts = decompressTencentPolyNode(line.polyline as number[] | undefined);
+              if (pts.length >= 2) segments.push({ kind: 'transit', label: title, points: pts });
+              const geton = line.geton as { title?: string; exit?: { title?: string } } | undefined;
+              const getoff = line.getoff as { title?: string; exit?: { title?: string } } | undefined;
+              const isSubway =
+                String(line.vehicle || '').toUpperCase().includes('SUBWAY') || title.includes('地铁');
+              steps.push({
+                kind: 'transit',
+                instruction: `乘 ${title}：${geton?.title || '起点站'}${geton?.exit?.title ? `（${geton.exit.title}进）` : ''} → ${getoff?.title || '下车站'}${getoff?.exit?.title ? `（${getoff.exit.title}出）` : ''}${line.station_count ? ` · ${line.station_count}站` : ''}`,
+                distance: Math.round(Number(line.distance ?? 0)),
+                lineName: title,
+                vehicle: isSubway ? 'SUBWAY' : 'BUS',
+                stationCount: Number(line.station_count || 0) || undefined,
+              });
+            }
+          }
+          const rawFare =
+            typeof route.fare === 'number' && route.fare > 0
+              ? route.fare
+              : computedFare > 0
+                ? computedFare
+                : undefined;
+          const payload = {
+            mode: 'transit',
+            provider: 'tencent',
+            distance: Math.round(Number(route.distance ?? 0)),
+            durationMin: Math.max(1, Math.round(Number(route.duration ?? 1))),
+            fareYuan:
+              rawFare !== undefined ? Number((rawFare >= 100 ? rawFare / 100 : rawFare).toFixed(1)) : undefined,
+            walkingDistance,
+            summary: lines.length > 0 ? `${lines.join(' → ')} · 步行 ${walkingDistance}m` : '公共交通路线',
+            origin: from,
+            destination: to,
+            steps,
+            segments,
+          };
+          LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + 300_000, data: payload });
+          return payload;
+        }
+        const kind = mode === 'bicycling' ? 'ride' : mode === 'driving' ? 'drive' : 'walk';
+        const pts = decompressTencentPolyNode(route.polyline as number[] | undefined);
+        const rawSteps = (route.steps as Array<{ instruction?: string; distance?: number; road_name?: string }> | undefined) ?? [];
+        const mainRoads = Array.from(new Set(rawSteps.map((s) => (s.road_name || '').trim()).filter(Boolean))).slice(0, 2);
+        const payload = {
+          mode,
+          provider: 'tencent',
+          distance: Math.round(Number(route.distance ?? 0)),
+          durationMin: Math.max(1, Math.round(Number(route.duration ?? 1))),
+          summary: mainRoads.length > 0 ? `途经 ${mainRoads.join('、')}` : '推荐路线',
+          origin: from,
+          destination: to,
+          steps: rawSteps
+            .filter((s) => Boolean(s.instruction))
+            .map((s) => ({ kind, instruction: s.instruction!.trim(), distance: Math.round(Number(s.distance ?? 0)) })),
+          segments: pts.length >= 2 ? [{ kind, points: pts }] : [],
+        };
+        LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + 300_000, data: payload });
+        return payload;
+      }
+    } catch {
+      // Fall through to Amap fallback
+    }
+  }
+
+  if (AMAP_WEB_KEY && mode !== 'bicycling') {
+    try {
+      const origin = `${from.lng.toFixed(6)},${from.lat.toFixed(6)}`;
+      const dest = `${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
+      const url =
+        mode === 'transit'
+          ? `https://restapi.amap.com/v3/direction/transit/integrated?origin=${origin}&destination=${dest}&city=${encodeURIComponent((city || '上海').replace(/市$/, ''))}&key=${encodeURIComponent(AMAP_WEB_KEY)}`
+          : `https://restapi.amap.com/v3/direction/${mode}?origin=${origin}&destination=${dest}&key=${encodeURIComponent(AMAP_WEB_KEY)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      const data = (await res.json()) as Record<string, unknown>;
+      if (data.status === '1') {
+        const routeObj = data.route as Record<string, unknown> | undefined;
+        const path = (routeObj?.paths as Array<Record<string, unknown>> | undefined)?.[0];
+        if (path) {
+          const kind = mode === 'driving' ? 'drive' : 'walk';
+          const allPts: NodeRoutePoint[] = [];
+          const steps: Array<Record<string, unknown>> = [];
+          for (const s of (path.steps as Array<{ instruction?: string; distance?: string; polyline?: string }> | undefined) ?? []) {
+            if (s.instruction) steps.push({ kind, instruction: s.instruction, distance: Math.round(Number(s.distance ?? 0)) });
+            allPts.push(...parseAmapPolyNode(s.polyline));
+          }
+          const payload = {
+            mode,
+            provider: 'amap',
+            distance: Math.round(Number(path.distance ?? 0)),
+            durationMin: Math.max(1, Math.round(Number(path.duration ?? 60) / 60)),
+            summary: mode === 'walking' ? '高德推荐步行路线' : '高德推荐驾车路线',
+            origin: from,
+            destination: to,
+            steps,
+            segments: allPts.length >= 2 ? [{ kind, points: downsampleNodePoints(allPts) }] : [],
+          };
+          LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + 300_000, data: payload });
+          return payload;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (mode === 'transit') {
+    const walkFallback = await queryPlaceRouteNode('walking', from, to, city);
+    if (walkFallback) {
+      return { ...walkFallback, notice: '距离很近无需换乘，已为你展示步行路线' };
+    }
+  }
+  return null;
+}
+
+app.get('/api/places/route', async (c) => {
+  if (!TENCENT_LBS_KEY && !AMAP_WEB_KEY) {
+    return c.json({ error: '服务端尚未配置路线规划位置服务密钥' }, 503);
+  }
+  const fromLat = Number(c.req.query('fromLat'));
+  const fromLng = Number(c.req.query('fromLng'));
+  const toLat = Number(c.req.query('toLat'));
+  const toLng = Number(c.req.query('toLng'));
+  if (!Number.isFinite(fromLat) || !Number.isFinite(fromLng) || !Number.isFinite(toLat) || !Number.isFinite(toLng)) {
+    return c.json({ error: '请提供有效的起点和终点经纬度' }, 400);
+  }
+  const rawMode = (c.req.query('mode') || 'walking').toLowerCase();
+  const mode: NodeRouteMode =
+    rawMode === 'bicycling' || rawMode === 'transit' || rawMode === 'driving' ? rawMode : 'walking';
+  const route = await queryPlaceRouteNode(
+    mode,
+    { lat: fromLat, lng: fromLng },
+    { lat: toLat, lng: toLng },
+    (c.req.query('city') || '').trim() || undefined
+  );
+  if (!route) {
+    return c.json({ error: '暂时无法规划该出行方式路线，可切换步行或打开外部地图导航' }, 502);
+  }
+  return c.json(route);
 });
 
 app.get('/api/places/regeo', async (c) => {

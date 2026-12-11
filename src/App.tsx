@@ -30,6 +30,7 @@ import {
 import { createSeedEntries, createSeedWishes } from './db/seedData';
 import { runCloudSync } from './services/sync';
 import { shouldShowIosInstallPrompt } from './utils/ios';
+import { loadCachedNearbyState } from './utils/location';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { IosInstallBanner } from './components/IosInstallBanner';
 import { EasterEggToast } from './components/EasterEggToast';
@@ -605,6 +606,11 @@ export const App: React.FC = () => {
         {aiDetailPlace && (
           <PlaceDetailSheet
             place={aiDetailPlace}
+            userLocation={
+              aiInitialLocation ??
+              loadCachedNearbyState<NearbyPlace, ResolvedLocation>()?.location ??
+              null
+            }
             token={cloudSession?.token}
             localEntries={entries}
             wishes={wishes}

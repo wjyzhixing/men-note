@@ -166,6 +166,53 @@ export interface LocationSuggestion {
   lng: number;
 }
 
+export type RouteMode = 'walking' | 'bicycling' | 'transit' | 'driving';
+
+export interface RoutePoint {
+  lat: number;
+  lng: number;
+}
+
+export interface RouteStepItem {
+  kind: 'walk' | 'transit' | 'ride' | 'drive';
+  instruction: string;
+  distance: number;
+  durationMin?: number;
+  lineName?: string;
+  vehicle?: 'SUBWAY' | 'BUS' | 'RAIL';
+  stationCount?: number;
+  departureStop?: string;
+  arrivalStop?: string;
+  exitInfo?: string;
+}
+
+export interface RouteSegmentPath {
+  kind: 'walk' | 'transit' | 'ride' | 'drive';
+  label?: string;
+  points: RoutePoint[];
+}
+
+export interface PlaceRouteResponse {
+  mode: RouteMode;
+  provider: 'tencent' | 'amap';
+  distance: number;
+  durationMin: number;
+  fareYuan?: number;
+  walkingDistance?: number;
+  summary: string;
+  origin: RoutePoint;
+  destination: RoutePoint;
+  steps: RouteStepItem[];
+  segments: RouteSegmentPath[];
+  notice?: string;
+}
+
+export interface MapClientConfig {
+  mapEnabled: boolean;
+  amapJsKey: string | null;
+  serviceHostPath: string;
+}
+
 export interface CloudUser {
   id: string;
   username: string;

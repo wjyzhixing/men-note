@@ -38,7 +38,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/_AMapService\//],
         runtimeCaching: [
           {
             urlPattern: /\/api\/uploads\/.*/i,
@@ -90,12 +90,20 @@ export default defineConfig({
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },
+      '/_AMapService': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+      },
     },
   },
   preview: {
     port: 5178,
     proxy: {
       '/api': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+      },
+      '/_AMapService': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },

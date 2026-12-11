@@ -13,7 +13,11 @@
    - **CPU / 内存**：选 `0.2 Core` + `256 M`（足够几十人同时顺滑使用）
    - **容器暴露端口**：`3000`，打开 **公网访问（自动分配阿里云国内直连 HTTPS 二级域名）**
    - **本地存储（持久卷）**：点击新增，挂载路径填 **`/data`**，容量 `1 Gi`（用于永久保存 SQLite 数据库与全部吃面照片，重启升级不丢数据！）
-   - **环境变量（可选，开启「附近面馆」搜店与高德口碑）**：新增 `TENCENT_LBS_KEY = <腾讯位置服务 Key>` 与 `AMAP_WEB_KEY = <高德 Web服务 Key>`
+   - **环境变量（可选，按需开启附近找面、交互地图、高德口碑与 AI 选面）**：
+     - `TENCENT_LBS_KEY`（腾讯位置服务 Key：定位/搜店/路线规划主通道）
+     - `AMAP_WEB_KEY`（高德 Web 服务 Key：评分/人均/实时天气/实拍图/路线兜底）
+     - `AMAP_JS_KEY` 与 `AMAP_JS_SECURITY_CODE`（高德 Web 端 JS Key + 安全密钥：开启站内暖色交互地图）
+     - `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`（开启 DeepSeek AI 选面小助手）
 3. 点击 **部署应用**，等待约 20 秒显示 `Running` 后，直接用 iPhone Safari 打开系统分配的 `https://xxxx.sealoshzh.site` → 分享 → **添加到主屏幕**！
 
 ---

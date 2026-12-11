@@ -1,13 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Check,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Compass,
   Copy,
+  List,
   LocateFixed,
+  Map as MapIcon,
   MapPin,
+  Route,
   Search,
   Share2,
   Sparkles,
@@ -38,6 +42,10 @@ import {
 } from '../utils/location';
 import { BowlScoreIcon, EmptyBowlIllustration } from '../components/icons/NoodleIcons';
 import { PlaceDetailSheet } from '../components/PlaceDetailSheet';
+
+const NoodleMapView = lazy(() =>
+  import('../components/NoodleMapView').then((m) => ({ default: m.NoodleMapView }))
+);
 
 interface NearbyPageProps {
   token?: string;
@@ -117,8 +125,11 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
   const [areaResults, setAreaResults] = useState<LocationSuggestion[]>([]);
   const [searchingArea, setSearchingArea] = useState(false);
 
-  // Selected Place Detail Sheet & Copy feedback
+  // Selected Place Detail Sheet, View Mode & Copy feedback
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [mapActivePlaceId, setMapActivePlaceId] = useState<string | null>(null);
   const [selectedPlace, setSelectedPlace] = useState<NearbyPlace | null>(null);
+  const [sheetOpenWithRoute, setSheetOpenWithRoute] = useState(false);
   const [copiedIdKey, setCopiedIdKey] = useState<string | null>(null);
 
   const detectLocation = useCallback(async (preferGps = true) => {
@@ -280,6 +291,20 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
     return mapped;
   }, [places, localEntries, sortBy]);
 
+  const mapSelectedIndex = useMemo(() => {
+    if (enrichedPlaces.length === 0) return -1;
+    if (!mapActivePlaceId) return 0;
+    const idx = enrichedPlaces.findIndex((p) => p.id === mapActivePlaceId);
+    return idx >= 0 ? idx : 0;
+  }, [enrichedPlaces, mapActivePlaceId]);
+
+  const mapSelectedPlace = mapSelectedIndex >= 0 ? enrichedPlaces[mapSelectedIndex] : null;
+
+  const openPlaceDetail = (place: NearbyPlace, withRoute = false) => {
+    setSheetOpenWithRoute(withRoute);
+    setSelectedPlace(place);
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittedKeyword(searchInput.trim());
@@ -363,7 +388,7 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
               附近找面
             </h1>
             <p className="text-[11px] text-[#8C7C72] mt-0.5">
-              腾讯搜店 · 高德评分人均 · 一键复制约饭
+              地图找店 · 站内路线规划 · 高德口碑人均
             </p>
           </div>
 
@@ -592,14 +617,187 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
         ) : (
           <>
             {enrichedPlaces.length > 0 && (
-              <div className="flex items-center justify-between px-1 text-[11px] text-[#8C7C72]">
-                <span>
+              <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[#8C7C72]">
+                <span className="truncate">
                   周边共找到 {totalCount} 家{submittedKeyword ? `「${submittedKeyword}」` : activePreset.label}
                 </span>
-                <span>点卡片看评价与导航</span>
+                <div
+                  className="shrink-0 inline-flex items-center rounded-full bg-[#FFFDF9] border border-[#EAE0D2] p-0.5"
+                  role="tablist"
+                  aria-label="视图切换"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'list'}
+                    onClick={() => setViewMode('list')}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      viewMode === 'list'
+                        ? 'bg-[#3B2F2A] text-[#FFFDF9]'
+                        : 'text-[#7D6D63]'
+                    }`}
+                  >
+                    <List size={11} />
+                    列表
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'map'}
+                    onClick={() => setViewMode('map')}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      viewMode === 'map'
+                        ? 'bg-[#E47D55] text-[#FFFDF9]'
+                        : 'text-[#7D6D63]'
+                    }`}
+                  >
+                    <MapIcon size={11} />
+                    地图
+                  </button>
+                </div>
               </div>
             )}
 
+            {viewMode === 'map' && location && enrichedPlaces.length > 0 ? (
+              <div className="space-y-3">
+                <Suspense
+                  fallback={
+                    <div className="h-[360px] rounded-[20px] border border-[#EAE0D2] bg-[#FAF6F0] flex items-center justify-center text-xs text-[#8C7C72]">
+                      正在加载交互地图…
+                    </div>
+                  }
+                >
+                  <NoodleMapView
+                    center={{ lat: location.lat, lng: location.lng }}
+                    userLocation={{ lat: location.lat, lng: location.lng }}
+                    places={enrichedPlaces}
+                    selectedPlaceId={mapSelectedPlace?.id ?? null}
+                    heightClassName="h-[33dvh] min-h-[245px] max-h-[320px]"
+                    defaultZoom={15}
+                    onSelectPlace={(p) => setMapActivePlaceId(p.id)}
+                  />
+                </Suspense>
+
+                {mapSelectedPlace && (
+                  <article className="paper-card rounded-[22px] p-3.5 space-y-2.5 shadow-sm">
+                    <div className="flex items-start gap-2.5">
+                      {mapSelectedPlace.amap?.photos?.[0] && (
+                        <img
+                          src={mapSelectedPlace.amap.photos[0]}
+                          alt={mapSelectedPlace.title}
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-[#EAE0D2] bg-[#F4EEE4]"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <h3 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A] truncate">
+                            {mapSelectedPlace.title}
+                          </h3>
+                          <div className="shrink-0 flex items-center gap-1 text-[10.5px] text-[#8C7C72]">
+                            <button
+                              type="button"
+                              aria-label="上一家"
+                              onClick={() => {
+                                const prevIdx =
+                                  (mapSelectedIndex - 1 + enrichedPlaces.length) %
+                                  enrichedPlaces.length;
+                                setMapActivePlaceId(enrichedPlaces[prevIdx].id);
+                              }}
+                              className="w-6 h-6 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] flex items-center justify-center text-[#6B5B53] active:scale-95"
+                            >
+                              <ChevronLeft size={12} />
+                            </button>
+                            <span className="tabular-nums min-w-[28px] text-center">
+                              {mapSelectedIndex + 1}/{enrichedPlaces.length}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="下一家"
+                              onClick={() => {
+                                const nextIdx = (mapSelectedIndex + 1) % enrichedPlaces.length;
+                                setMapActivePlaceId(enrichedPlaces[nextIdx].id);
+                              }}
+                              className="w-6 h-6 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] flex items-center justify-center text-[#6B5B53] active:scale-95"
+                            >
+                              <ChevronRight size={12} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-1 flex items-center flex-wrap gap-1.5 text-[11px]">
+                          <span className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 font-semibold text-[#C65B32]">
+                            {formatDistance(mapSelectedPlace.distance)}
+                          </span>
+                          {mapSelectedPlace.amap?.rating && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFFBF0] border border-[#F2E2B6] px-2 py-0.5 font-bold text-[#B37C14]">
+                              <Star size={10} className="fill-[#E2AC44] text-[#E2AC44]" />
+                              {mapSelectedPlace.amap.rating.toFixed(1)}
+                            </span>
+                          )}
+                          {mapSelectedPlace.amap?.cost && (
+                            <span className="text-[#7D6D63] font-mono-receipt">
+                              ¥{mapSelectedPlace.amap.cost}/人
+                            </span>
+                          )}
+                          {mapSelectedPlace.amap?.openTime && (
+                            <span className="text-[#8C7C72] truncate">
+                              {mapSelectedPlace.amap.openTime}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-1 text-[11px] text-[#8C7C72] truncate">
+                          {mapSelectedPlace.address || '点详情查看完整地址与口碑'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 pt-2 paper-dashed">
+                      <button
+                        type="button"
+                        onClick={() => openPlaceDetail(mapSelectedPlace, true)}
+                        className="rounded-xl bg-[#FDF0E9] border border-[#F4C8B3] py-2 text-xs font-bold text-[#C65B32] inline-flex items-center justify-center gap-1 active:scale-95"
+                      >
+                        <Route size={13} />
+                        怎么过去
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openPlaceDetail(mapSelectedPlace, false)}
+                        className="rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] py-2 text-xs font-semibold text-[#6B5B53] inline-flex items-center justify-center gap-1 active:scale-95"
+                      >
+                        <MapPin size={12} />
+                        门店详情
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRatePlace(mapSelectedPlace)}
+                        className="rounded-xl bg-[#E47D55] py-2 text-xs font-bold text-[#FFFDF9] inline-flex items-center justify-center gap-1 active:scale-95"
+                      >
+                        <Utensils size={12} />
+                        去打分
+                      </button>
+                    </div>
+                  </article>
+                )}
+
+                {hasMore && (
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={() => fetchPlaces(page + 1, true)}
+                    className="w-full rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] py-2.5 text-xs font-bold text-[#6B5B53] active:scale-[0.99] disabled:opacity-50"
+                  >
+                    {loadingMore ? '正在加载更多面馆…' : '在地图上加载更多附近面馆'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
             {enrichedPlaces.map((place, idx) => {
               const shortCat = place.category.includes(':')
                 ? place.category.split(':').pop()
@@ -787,6 +985,8 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
                 {loadingMore ? '正在加载更多面馆…' : '加载更多附近好店'}
               </button>
             )}
+              </>
+            )}
           </>
         )}
       </main>
@@ -897,10 +1097,15 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
       {/* Shop Detail & Reviews Drawer */}
       <PlaceDetailSheet
         place={selectedPlace}
+        userLocation={location}
+        initialRouteOpen={sheetOpenWithRoute}
         token={token}
         localEntries={localEntries}
         wishes={wishes}
-        onClose={() => setSelectedPlace(null)}
+        onClose={() => {
+          setSelectedPlace(null);
+          setSheetOpenWithRoute(false);
+        }}
         onRatePlace={onRatePlace}
         onAddWishFromPlace={onAddWishFromPlace}
         onSelectLocalEntry={onSelectLocalEntry}

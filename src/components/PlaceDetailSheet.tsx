@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   BookmarkCheck,
   BookmarkPlus,
@@ -21,6 +21,7 @@ import {
   type NoodleEntry,
   type PlaceReviewItem,
   type PlaceReviewsResponse,
+  type ResolvedLocation,
   type WishItem,
 } from '../types/noodle';
 import { apiPlaceReviews, resolveApiUrl } from '../services/api';
@@ -32,8 +33,14 @@ import {
 } from '../utils/location';
 import { BowlScoreIcon, RubberStamp } from './icons/NoodleIcons';
 
+const PlaceRoutePanel = lazy(() =>
+  import('./PlaceRoutePanel').then((m) => ({ default: m.PlaceRoutePanel }))
+);
+
 interface PlaceDetailSheetProps {
   place: NearbyPlace | null;
+  userLocation?: ResolvedLocation | null;
+  initialRouteOpen?: boolean;
   token?: string;
   localEntries: NoodleEntry[];
   wishes: WishItem[];
@@ -46,6 +53,8 @@ interface PlaceDetailSheetProps {
 
 export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   place,
+  userLocation,
+  initialRouteOpen = false,
   token,
   localEntries,
   wishes,
@@ -362,7 +371,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             <div className="flex items-center gap-1.5 pt-1 text-[11px]">
               <span className="text-[#8C7C72] inline-flex items-center gap-1 shrink-0">
                 <Navigation size={11} />
-                去导航：
+                外部语音导航：
               </span>
               <a
                 href={navLinks.apple}
@@ -390,6 +399,21 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               </a>
             </div>
           </section>
+
+          {/* In-App Interactive Map & Multi-Modal Route Planning */}
+          <Suspense
+            fallback={
+              <div className="paper-card rounded-[22px] p-4 text-xs text-[#8C7C72]">
+                正在准备路线与地图模块…
+              </div>
+            }
+          >
+            <PlaceRoutePanel
+              place={place}
+              userLocation={userLocation}
+              initialExpanded={initialRouteOpen}
+            />
+          </Suspense>
 
           {/* Multi-Platform Score Comparison & Direct External Review Links */}
           <section className="paper-card rounded-[22px] p-4 space-y-3">
