@@ -2,31 +2,38 @@
 
 <img src="public/favicon.svg" width="96" height="96" alt="麺と私 · 吃面手账 Logo" />
 
-# 麺と私 · 吃面手账（MenNote）
+# 麺と私 · 吃面手账（MenNote · v3.0）
 
 **把热气腾腾的每一碗，写进生活里。**
 
 灵感来自电影《花束般的恋爱》中八谷绢的个人拉面博客《麺と女子大生》——<br/>
-一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，支持离线记面、Canvas 高清打卡海报与跨手机云端双向同步。
+一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **随手记面 · Canvas 高清打卡海报 · 腾讯+高德双源附近找面 · AI Workflow+Tools 选面小助手 · 跨手机云端同步** 于一体。
 
 <p>
-  <img src="https://img.shields.io/badge/React-19-E47D55?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5.x-3B2F2A?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Version-v3.0-E47D55?style=flat-square" alt="Version v3.0" />
+  <img src="https://img.shields.io/badge/React-19%20%2B%20TS-3B2F2A?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/AI-Workflow%20%2B%20Tools%20SSE-C65B32?style=flat-square" alt="AI Workflow + Tools" />
+  <img src="https://img.shields.io/badge/LBS-Tencent%20%2B%20Amap%20v5-E2AC44?style=flat-square" alt="Tencent + Amap" />
   <img src="https://img.shields.io/badge/iOS-PWA%20Offline%20First-7F9E82?style=flat-square&logo=apple&logoColor=white" alt="iOS PWA" />
-  <img src="https://img.shields.io/badge/Backend-Hono%20%2B%20SQLite-D98892?style=flat-square&logo=sqlite&logoColor=white" alt="Hono + SQLite" />
-  <img src="https://img.shields.io/badge/Deploy-Sealos%20%7C%20Docker%20%7C%20Cloudflare-E2AC44?style=flat-square" alt="Deploy Targets" />
+  <img src="https://img.shields.io/badge/Cloud-Cloudflare%20D1%20%7C%20Sealos-D98892?style=flat-square" alt="Cloudflare | Sealos" />
 </p>
 
 <p>
-  <a href="https://vstanvxhhpvq.sealoshzh.site"><strong>🍜 线上体验（国内直连）</strong></a>
+  <a href="https://noodle.whmjack.cc.cd"><strong>☁️ 线上体验（Cloudflare 主站）</strong></a>
   &nbsp;·&nbsp;
+  <a href="https://vstanvxhhpvq.sealoshzh.site"><strong>🍜 国内直连（Sealos）</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/MenNote-README.pdf"><strong>📕 PDF 版说明书</strong></a>
+</p>
+
+<p>
   <a href="docs/PRD.md">📄 产品文档 (PRD)</a>
   &nbsp;·&nbsp;
   <a href="docs/AI_RECOMMEND_DESIGN.md">✨ AI 选面设计文档 (v3.0)</a>
   &nbsp;·&nbsp;
-  <a href="DEPLOY_CHINA.md">🇨🇳 国内直连部署</a>
-  &nbsp;·&nbsp;
   <a href="DEPLOY_CLOUDFLARE.md">☁️ Cloudflare 部署</a>
+  &nbsp;·&nbsp;
+  <a href="DEPLOY_CHINA.md">🇨🇳 国内直连部署</a>
   &nbsp;·&nbsp;
   <a href="docs/DB_OPS.md">🛠️ 数据库运维手册</a>
 </p>
@@ -70,19 +77,56 @@
 
 ---
 
-## ✨ 核心特性
+## ✨ 核心特性（v1.0 → v3.0 演进全览）
 
-| 模块 | 亮点细节 |
-| :--- | :--- |
-| **AI 选面小助手（v3.0 · Workflow + Tools）** | 说出当下心情、预算、人数或忌口，4 阶段确定性工作流实时 SSE 推送进度：先给温柔共情与面食建议，再并发调用 **手账口味 DNA（防重复 + 自动剔除避雷黑名单 + 关联想吃清单）+ 腾讯搜店 + 高德评分/营业状态 + 面友口碑**，零幻觉精选 3~5 家附近真店卡片（DeepSeek 主模型 + Cloudflare Workers AI + 规则引擎三重兜底） |
-| **附近面馆雷达（v2.1 · 腾讯 + 高德双源融合）** | 接入腾讯位置服务（GPS 定位与 WGS-84→GCJ-02 本地零配额纠偏 / IP 兜底 / 商圈切换）并并行融合高德 Web 服务，直接展示 **高德评分、人均消费、营业时间与门店实拍图**；支持 **一键复制店名 / 地址 / 复制约饭** 与地图导航 |
-| **多平台口碑与全网评价直达（v2.1）** | 门店详情页并排对照 **高德地图口碑** 与 **麺と私匿名面友评分**（含回头率、四维均分与高频标签），并提供一键直达 **大众点评 / 小红书 / 美团 / 高德** 查看全网真实文字评价与晒图 |
-| **日系文艺手账体验** | 暖白纸感背景（`#FAF6F0`）+ 溏心蛋暖橘（`#E47D55`）配色、定制手绘 SVG 图标、和纸胶带、暖胶片轻滤镜、**手账流 / 拍立得墙**双视图切换 |
-| **泛面食动态打分体系** | 覆盖日式拉面、中式汤面、拌面炒面、意面、乌冬、米线粉类、深夜泡面等 8 大品类；支持 **0.5 分步进手绘面碗打分**，四维小项随品类智能切换（汤面 `汤底灵魂` ↔ 干拌 `酱汁挂味`） |
-| **《花束》风温柔彩蛋** | 8 枚带盖章动效的橡皮印章（`一人食友好`、`下雨天必吃`、`深夜救赎` 等），保存记录后弹出「走出店门前记得摘下纸围裙哦」等轻提示 |
-| **纯本地 Canvas 海报工坊** | 内置 **花束手账（3:4）**、**日式面馆小票**、**极简拍立得（9:16）** 三套 2x 高清模板，纯原生 Canvas 绘制，iOS 支持原生系统分享面板存相册或长按保存 |
-| **我的面食小馆** | **想吃清单（Wish List）** 支持一键「我吃到了！去打分 →」转正式记录；自带私藏封神红榜、避雷小黑本、8 枚成就印章与 JSON 一键备份 |
-| **iOS PWA + 离线优先同步** | 零外部字体阻塞（iOS 原生高清日系字体栈）、适配安全区与桌面图标；数据先落本地 IndexedDB，联网自动与云端双向 LWW 合并 |
+| 模块 | 版本 | 亮点细节 |
+| :--- | :--- | :--- |
+| **AI 选面小助手（Workflow + Tools）** | `v3.0` | 说出当下心情、预算、人数或忌口，**4 阶段确定性工作流**实时 SSE 推送进度：先给温柔共情与面类建议，再并发调用 **个人手账口味 DNA（防连吃重复 + 自动剔除避雷黑名单 + 关联想吃清单）+ 腾讯搜店 + 高德评分/营业状态 + 面友口碑**，零幻觉精选 3~5 家附近真店卡片；内置 **DeepSeek 主模型 + Cloudflare Workers AI（免费日额）+ 本地规则引擎** 三重高可用兜底，支持「换一批 / 更近点 / 预算更低」一键微调 |
+| **附近面馆雷达（腾讯 + 高德双源融合）** | `v2.0–2.1` | 接入腾讯位置服务（GPS 定位与本地零配额 WGS-84→GCJ-02 纠偏 / IP 兜底 / 热门商圈切换）并并行融合高德 Web 服务 v5，直接展示 **高德 ★ 评分、人均消费、营业时间、招牌标签与门店实拍图**；采用 **JS `Promise.race` 1.3s 硬熔断 + 后台静默补全**，彻底消除跨境 20 秒长尾卡顿；支持 **一键复制店名 / 地址 / 复制约饭** 与苹果/高德/腾讯地图导航 |
+| **多平台口碑与全网评价直达** | `v2.1` | 门店详情抽屉并排对照 **高德地图口碑** 与 **麺と私匿名面友评分**（含回头率、四维均分与高频标签），并提供一键直达 **大众点评 / 小红书 / 美团 / 高德详情页** 查看全网真实文字评价与晒图 |
+| **可爱日系暖纸手账体验** | `v1.0–2.2` | 暖白纸感背景（`#FAF6F0`）+ 溏心蛋暖橘（`#E47D55`）配色；标题升级免费商用可爱圆润中文字体 **站酷快乐体（`HappyZcool-2016`）**（`unicode-range` 异步分包零阻塞 + Workbox 离线缓存）；配定制手绘 SVG 图标、和纸胶带、胶片轻滤镜与 **手账流 / 拍立得墙** 双视图切换 |
+| **泛面食动态打分与《花束》彩蛋** | `v1.0` | 覆盖日式拉面、中式汤面、拌面炒面、意面、乌冬、米线粉类、深夜泡面等 8 大品类；支持 **0.5 分步进手绘面碗打分**、四维动态雷达图、8 枚橡皮印章与保存后「走出店门前记得摘下纸围裙哦」温柔彩蛋 |
+| **纯本地 Canvas 海报工坊** | `v1.0` | 内置 **花束手账（3:4）**、**日式面馆小票**、**极简拍立得（9:16）** 三套 2x 高清模板，纯原生 Canvas 绘制，iOS 原生分享存相册 |
+| **我的面食小馆与清单联动** | `v1.0–2.0` | **5 栏对称底部导航**（`面账 / 附近 / + 记一碗 / 清单 / 我的`）；想吃清单支持记录地址、一键复制导航与「我吃到了！去打分 →」转正式手账；自带私藏红黑榜、8 枚成就印章、JSON 导出与 D1 每日定时加密备份 |
+| **iOS PWA + 离线优先云同步** | `v1.5` | 先落本地 IndexedDB（Dexie v3），断网秒开秒记；联网自动与云端 D1 / SQLite 双向 LWW 合并，换手机登录账号一键找回全部手账与照片 |
+
+---
+
+## 🤖 AI 选面小助手：4 阶段 Workflow + Tools 架构（v3.0）
+
+采用 **确定性 4 阶段工作流 + 结构化工具调用**（固定最多 2 次 LLM 调用 + Stage 2 全并发 Tools + Stage 4 `poiId` 白名单防幻觉校验），确保零假店、快响应、高可用：
+
+```mermaid
+flowchart TD
+    User["📱 用户自然语言 + 当前位置 + 本地口味摘要"] --> API["POST /api/ai/recommend (SSE 流式)"]
+
+    subgraph WF["⚙️ 4 阶段确定性 Workflow（Cloudflare Worker）"]
+        S1["Stage 1 · Intent & Craving Planner<br/>DeepSeek Function Calling：共情回应 + 面类建议 + 搜店参数"]
+        S2["Stage 2 · Parallel Tool Runner<br/>并发调用 5 个确定性 Tools + 黑名单/营业状态过滤"]
+        S3["Stage 3 · Candidate Reranker<br/>调用 emit_recommendations 精选 Top 3~5 家真店与点单建议"]
+        S4["Stage 4 · Grounding Verifier & Hydrator<br/>强制校验 poiId 白名单 + 回填完整门店实拍与导航数据"]
+    end
+
+    subgraph Tools["🧰 注册工具集（Tools）"]
+        T1["get_user_taste_profile<br/>D1 + 本地手账 DNA / 避雷黑名单 / 想吃清单"]
+        T2["search_nearby_shops<br/>腾讯 LBS 1~2 关键词并发召回"]
+        T3["enrich_amap_details<br/>高德 v5 评分 / 人均 / 营业时间 / 实拍图 (1.3s硬限时)"]
+        T4["query_community_reviews<br/>D1 我的评分 + 匿名面友口碑"]
+        T5["filter_and_score_candidates<br/>剔除黑名单 / 判定营业中 / 预算初筛 Top 12"]
+    end
+
+    Fallback["🛡️ 三重高可用兜底<br/>DeepSeek → Cloudflare Workers AI (Qwen3) → 本地规则引擎"]
+
+    API --> S1
+    S1 -.异常自动切换.-> Fallback
+    S1 -->|"SSE event: plan（~2-3s 先出面类建议）"| User
+    S1 --> S2
+    S2 --> T1 & T2 & T3 & T4
+    T1 & T2 & T3 & T4 --> T5
+    T5 -->|"Top 12 真实候选店"| S3
+    S3 --> S4
+    S4 -->|"SSE event: result（可交互真店卡片 + 追问微调）"| User
+```
 
 ---
 
@@ -90,82 +134,59 @@
 
 ```mermaid
 flowchart LR
-    A["🍜 吃完一碗面"] --> B["点击底部「记一碗」"]
-    B --> C["拍图自动压缩 + 选品类<br/>(支持一键切「在家自煮」)"]
-    C --> D["0.5 步进面碗打分<br/>+ 动态四维小项 + 盖橡皮章"]
-    D --> E["秒存本地 IndexedDB<br/>弹出纸围裙温柔彩蛋"]
-    E --> F["🎨 打卡海报工坊<br/>手账 / 小票 / 拍立得 3 套模板"]
-    E --> G["☁️ 联网自动双向云同步<br/>照片与记录安全上云"]
+    AI["✨ AI 选面小助手<br/>说出心情 / 预算 / 忌口"] -->|"4 阶段 Workflow 荐店"| Shop["📍 门店探店档案<br/>高德评分 · 实拍图 · 一键复制约饭<br/>直达点评 / 小红书 / 地图导航"]
+    NB["🧭 附近找面雷达<br/>GPS / 商圈搜附近面馆"] --> Shop
 
-    W["📌 刷到种草面馆"] --> W1["存进小馆「想吃清单」"]
+    Shop -->|"想吃收藏"| W1["📌 小馆「想吃清单」"]
     W1 -->|"拔草一键带入"| B
+    Shop -->|"吃完直接打分"| B
+
+    A["🍜 吃完一碗面"] --> B["点击底部「+ 记一碗」<br/>支持快捷选附近面馆"]
+    B --> C["拍图压缩 + 选品类<br/>0.5 步进面碗打分 + 盖橡皮章"]
+    C --> D["秒存本地 IndexedDB<br/>弹出纸围裙温柔彩蛋"]
+    D --> F["🎨 打卡海报工坊<br/>手账 / 小票 / 拍立得 3 套模板"]
+    D --> G["☁️ 联网自动双向云同步<br/>照片与记录安全上云"]
 ```
 
 ---
 
 ## 🏗️ 离线优先 + 双云同构架构
 
-同一套前端 PWA（IndexedDB + Workbox）与同构 Hono REST API，同时支持 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 和 **边缘 Serverless（Cloudflare Workers + D1 + R2）** 两种部署方式：
+同一套前端 PWA（IndexedDB v3 + Workbox）与同构 Hono REST API，同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
 
 ```mermaid
 flowchart TD
     subgraph Client["📱 iPhone Safari / PWA（离线优先）"]
-        UI["React 19 + TypeScript + Tailwind CSS"]
-        IDB["IndexedDB (Dexie.js v2)<br/>记录 · 想吃清单 · 软删除墓碑 · 草稿"]
-        SW["Workbox Service Worker<br/>离线 App Shell + /api/uploads/* 图片缓存"]
+        UI["React 19 + TypeScript + Tailwind v4<br/>站酷快乐体异步分包 + 5 栏对称底导"]
+        IDB["IndexedDB (Dexie.js v3)<br/>面账 · 想吃清单 · 软删除墓碑 · 草稿"]
+        SW["Workbox Service Worker<br/>离线 App Shell · 图片缓存 · 字体分包缓存"]
         Canvas["Canvas 2D 海报引擎<br/>花束手账 / 面馆小票 / 拍立得"]
-        Sync["离线优先双向同步引擎<br/>LWW 合并 + 客户端 1200px 图片压缩"]
+        Sync["离线优先双向同步引擎 + SSE AI 流客户端"]
     end
 
-    UI --> IDB
-    UI --> Canvas
-    UI --> Sync
-    SW -.缓存静态资源与照片.-> UI
+    UI --> IDB & Canvas & Sync
+    SW -.离线缓存静态资源/图片/字体.-> UI
 
-    subgraph ServerA["🇨🇳 方案 A：国内直连单容器（Sealos / Docker）"]
-        NodeAPI["Node 22 + Hono API<br/>静态托管 ./dist + /api/*"]
-        SQLite["/data/men-note.db<br/>Node 原生 node:sqlite (WAL)"]
-        DiskImg["/data/uploads/*<br/>持久卷图片托管"]
-        NodeAPI --> SQLite
-        NodeAPI --> DiskImg
+    subgraph ServerB["☁️ 主开发架构：Cloudflare Workers 全家桶"]
+        CFWorker["Cloudflare Workers + Hono<br/>Workers Assets + /api/sync + /api/places + /api/ai"]
+        D1["Cloudflare D1 (SQLite)<br/>users · entries · wishes · media_blobs"]
+        WAI["Cloudflare Workers AI<br/>Qwen3-30B-A3B (10k Neurons/日兜底)"]
+        CFWorker --> D1 & WAI
     end
 
-    subgraph ServerB["☁️ 方案 B：Cloudflare 全家桶（主开发）"]
-        CFWorker["Cloudflare Workers + Hono<br/>Workers Assets + /api/* + 腾讯 LBS 代理"]
-        D1["Cloudflare D1 (SQLite)"]
-        R2["Cloudflare R2（未开通自动降级 D1）"]
-        CFWorker --> D1
-        CFWorker --> R2
+    subgraph External["🌐 外部开放服务（全部由 Worker Secret 代理）"]
+        QQ["腾讯位置服务 LBS<br/>逆地理 / 商圈 / 附近搜店"]
+        Amap["高德 Web服务 v5<br/>评分 / 人均 / 营业时间 / 实拍图"]
+        DeepSeek["DeepSeek OpenAI 兼容 API<br/>AI 选面主推理引擎"]
     end
 
-    Sync <-->|"HTTPS 同源 /api/sync & /api/uploads"| NodeAPI
-    Sync <-->|"HTTPS 同源 /api/sync & /api/uploads"| CFWorker
-```
+    subgraph ServerA["🇨🇳 国内直连容器（Sealos / Docker）"]
+        NodeAPI["Node 22 + Hono API<br/>node:sqlite (WAL) + /data 持久卷"]
+    end
 
----
-
-## 🔁 换手机一键找回同步时序
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant PhoneA as 📱 旧手机（iPhone A）
-    participant Cloud as ☁️ 云端后端（SQLite + 照片存储）
-    participant PhoneB as 📱 新手机（iPhone B）
-
-    Note over PhoneA: 地铁断网 / 未登录也可正常记面
-    PhoneA->>PhoneA: 压缩照片 (~150KB) 并写入本地 IndexedDB
-    PhoneA->>Cloud: 注册 / 登录账号（PBKDF2-SHA256 鉴权）
-    PhoneA->>Cloud: POST /api/uploads 上传本地图片 → 返回 /api/uploads/:id
-    PhoneA->>Cloud: POST /api/sync 双向 LWW 合并本地手账与想吃清单
-    Cloud-->>PhoneA: 返回 serverTime，标记已同步
-
-    Note over PhoneB: 换新手机打开网址并添加到主屏幕
-    PhoneB->>Cloud: 登录同一用户名与密码
-    PhoneB->>Cloud: POST /api/sync (since = 0) 拉取全量云端手账
-    Cloud-->>PhoneB: 下发全部面账、想吃清单与照片 URL
-    PhoneB->>Cloud: GET /api/uploads/:id 加载并由 PWA 缓存照片
-    Note over PhoneB: ✨ 所有吃面手账与照片完整恢复
+    Sync <-->|"HTTPS 同源 REST & SSE"| CFWorker
+    Sync <-->|"HTTPS 同源 REST & SSE"| NodeAPI
+    CFWorker --> QQ & Amap & DeepSeek
 ```
 
 ---
@@ -174,54 +195,98 @@ sequenceDiagram
 
 ```text
 men-note/
-├── src/                        # 前端 React 19 + TypeScript PWA
-│   ├── components/             # 互动面碗打分、四维雷达图、手账卡片、门店详情抽屉、海报工坊、云端账号弹窗
-│   │   └── icons/NoodleIcons.tsx   # 全套定制手绘 SVG 图标与橡皮印章
-│   ├── pages/                  # JournalHome（面账首页）、NearbyPage（附近面馆雷达）、PavilionPage（清单/我的小馆）
-│   ├── db/                     # Dexie IndexedDB v3 封装与《花束》风示例手账
-│   ├── services/               # 云端 API 客户端（同步 + 腾讯 LBS 附近搜店）与离线优先双向 LWW 同步引擎
-│   └── utils/                  # 图片压缩、定位/复制/地图导航工具、纯 Canvas 三套海报渲染器、统计勋章、JSON 备份
-├── server/                     # Node 22 原生 SQLite 单容器后端（Sealos / Docker / VPS）
-├── worker/                     # Cloudflare Workers + D1 + R2 后端及迁移脚本
-├── public/                     # PWA 图标（180/192/512 PNG & SVG）
-├── docs/                       # PRD、数据库运维手册与界面截图
-├── Dockerfile                  # 多阶段精简 node:22-alpine 镜像（零原生 C++ 编译依赖）
-├── docker-compose.yml          # 自有服务器一键启动配置
-└── .github/workflows/docker.yml # 自动构建 linux/amd64 镜像推送至 GHCR
+├── src/                               # 前端 React 19 + TypeScript PWA
+│   ├── components/
+│   │   ├── AiNoodleSheet.tsx          # v3.0 AI 选面小助手暖纸抽屉（SSE 进度 + 真店卡片 + 追问微调）
+│   │   ├── PlaceDetailSheet.tsx       # v2.1 店铺探店档案（实拍画廊 + 双平台评分对照 + 全网评价直达）
+│   │   ├── BottomNav.tsx              # 5 栏对称底部导航（面账 / 附近 / + 记一碗 / 清单 / 我的）
+│   │   ├── EntryFormSheet.tsx         # 记一碗表单（含「选附近面馆」与匿名公开评价开关）
+│   │   ├── EntryDetailView.tsx        # 博客风详情页（含地址复制与地图导航）
+│   │   ├── PosterStudioModal.tsx      # 3 套 2x 高清 Canvas 打卡海报工坊
+│   │   ├── CloudAccountModal.tsx      # 跨手机云端账号与同步管理弹窗
+│   │   └── icons/NoodleIcons.tsx      # 全套定制手绘 SVG 图标与橡皮印章
+│   ├── pages/
+│   │   ├── JournalHome.tsx            # 面账首页（手账流 / 拍立得墙 + AI 荐面快捷栏）
+│   │   ├── NearbyPage.tsx             # 附近找面雷达（定位 / 商圈 / 高德口碑 / 静默补全）
+│   │   └── PavilionPage.tsx           # 想吃清单 + 我的面食小馆（统计 / 红黑榜 / 勋章 / 备份）
+│   ├── db/                            # Dexie IndexedDB v3 封装与《花束》风示例手账
+│   ├── services/                      # api.ts、sync.ts（LWW 双向同步）、ai.ts（SSE 流式解析）
+│   └── utils/                         # location.ts（复制/定位/导航/全网评价外链）、posterRenderer.ts、image.ts
+├── worker/                            # Cloudflare Workers + D1 + Workers AI 主后端
+│   ├── migrations/
+│   │   ├── 0001_init.sql              # 基础用户、手账、清单、照片表结构
+│   │   └── 0002_places_and_reviews.sql # 增量迁移：POI 关联与匿名面友评价索引
+│   └── src/
+│       ├── index.ts                   # Hono 路由（Auth / Sync / Places / AI SSE / Server-Timing）
+│       ├── places.ts                  # 腾讯 LBS + 高德 v5 融合、WGS-84→GCJ-02、1.3s 硬熔断
+│       └── ai/                        # v3.0 Workflow + Tools 引擎（types / prompts / llm / tools / workflow）
+├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker）
+├── scripts/
+│   └── backup-d1.sh                   # Cloudflare D1 一键本地备份脚本（自动保留近 30 份）
+├── docs/
+│   ├── PRD.md                         # 完整产品需求文档（v1.0–v3.0）
+│   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
+│   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
+│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书
+│   └── screenshots/                   # 390×844 移动端实机界面截图
+├── wrangler.toml                      # Cloudflare Workers + Assets + D1 + Workers AI 配置
+├── Dockerfile                         # 多阶段精简 node:22-alpine 镜像
+└── .github/workflows/
+    ├── docker.yml                     # 自动构建 linux/amd64 镜像推送至 GHCR
+    └── backup-d1.yml                  # 每日定时加密备份远程 Cloudflare D1
 ```
 
 ---
 
-## 🚀 本地开发与部署
+## 🚀 本地开发、密钥配置与云端部署
 
-### 1. 本地快速运行（Node 22 + pnpm）
+### 1. 本地联调（Cloudflare Worker 本地模拟）
 
 ```bash
 pnpm install
 
-# 方式 A：前后端一体本地启动（Node 22 原生 SQLite，自动建库在 ./data）
-pnpm build && pnpm build:server
-PORT=3000 DATA_DIR=./data pnpm start:node
+# 1. 创建本地密钥文件 .dev.vars（已加入 .gitignore，切勿提交到 Git）
+cat > .dev.vars << 'EOF'
+TENCENT_LBS_KEY=你的腾讯位置服务Key
+AMAP_WEB_KEY=你的高德Web服务Key
+AI_BASE_URL=https://你的OpenAI兼容接口/v1
+AI_API_KEY=你的模型APIKey
+AI_MODEL=deepseek-v4.1-flash
+EOF
 
-# 方式 B：前端热更新 + Cloudflare 本地 D1/R2 模拟
+# 2. 初始化本地 D1 表结构并启动前后端
 pnpm db:migrate:local
 pnpm dev:worker   # 终端 1（端口 8787）
 pnpm dev          # 终端 2（端口 5178，/api 自动代理到 8787）
 ```
 
-### 2. Docker 一键运行
+### 2. 一键部署至 Cloudflare Workers + D1
 
 ```bash
-docker compose up -d --build
-# 访问 http://localhost:3000，数据库与照片持久化在 ./data
+# 首次部署或增量升级表结构（对生产数据零破坏）
+pnpm db:migrate:remote
+
+# 加密写入线上 Worker Secrets（密钥永不进代码库）
+npx wrangler secret put TENCENT_LBS_KEY
+npx wrangler secret put AMAP_WEB_KEY
+npx wrangler secret put AI_BASE_URL
+npx wrangler secret put AI_API_KEY
+npx wrangler secret put AI_MODEL
+
+# 构建前端并一键上线
+pnpm run deploy
+
+# 日常一键本地备份远程生产 D1 数据
+pnpm run backup:d1
 ```
 
-### 3. 云端部署与运维文档
-- **国内手机免代理直连（推荐）**：见 [DEPLOY_CHINA.md](DEPLOY_CHINA.md)（Sealos 杭州/北京区 + 1GB `/data` 持久卷，国内 5G 实测 <100ms 秒开）
-- **Cloudflare 边缘部署**：见 [DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)（Workers + D1 + R2 一体化部署）
-- **数据库查询、重置密码与备份迁移**：见 [docs/DB_OPS.md](docs/DB_OPS.md)
-- **完整产品需求文档**：见 [docs/PRD.md](docs/PRD.md)
-- **v3.0 AI 选面推荐设计文档（Workflow + Tools）**：见 [docs/AI_RECOMMEND_DESIGN.md](docs/AI_RECOMMEND_DESIGN.md)
+### 3. 文档导航
+- **PDF 版完整说明书**：[docs/MenNote-README.pdf](docs/MenNote-README.pdf)
+- **Cloudflare 边缘部署指南**：[DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)
+- **国内手机免代理直连（Sealos / Docker）**：[DEPLOY_CHINA.md](DEPLOY_CHINA.md)
+- **数据库查询、重置密码与备份迁移**：[docs/DB_OPS.md](docs/DB_OPS.md)
+- **完整产品需求文档（PRD）**：[docs/PRD.md](docs/PRD.md)
+- **v3.0 AI 选面设计文档（Workflow + Tools）**：[docs/AI_RECOMMEND_DESIGN.md](docs/AI_RECOMMEND_DESIGN.md)
 
 ---
 
