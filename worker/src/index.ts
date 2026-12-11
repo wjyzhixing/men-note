@@ -9,6 +9,9 @@ import {
 import {
   aggregatePlaceStatsFromD1,
   maskNickname,
+  matchAmapPoi,
+  queryAmapNearby,
+  queryAmapSingleShop,
   queryTencentIpLocation,
   queryTencentNearby,
   queryTencentRegeo,
@@ -51,6 +54,7 @@ app.get('/api/health', (c) => {
     service: 'men-note-worker',
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
+    amapEnabled: Boolean(c.env.AMAP_WEB_KEY),
     time: Date.now(),
   });
 });
@@ -135,7 +139,7 @@ app.get('/api/places/nearby', async (c) => {
   const pageSize = Math.max(1, Math.min(20, Number(c.req.query('pageSize') || 15)));
 
   try {
-    const [searchRes, resolvedAuth] = await Promise.all([
+    const [searchRes, amapPois, resolvedAuth] = await Promise.all([
       queryTencentNearby(key, {
         lat: gcj.lat,
         lng: gcj.lng,
@@ -145,6 +149,16 @@ app.get('/api/places/nearby', async (c) => {
         page,
         pageSize,
       }),
+      c.env.AMAP_WEB_KEY
+        ? queryAmapNearby(c.env.AMAP_WEB_KEY, {
+            lat: gcj.lat,
+            lng: gcj.lng,
+            keyword,
+            mode,
+            radius,
+            page,
+          })
+        : Promise.resolve([]),
       resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null),
     ]);
 
@@ -158,6 +172,10 @@ app.get('/api/places/nearby', async (c) => {
       const stats = statsMap.get(poi.id) ?? {
         communityStats: { reviewCount: 0, avgScore: null, topTags: [] },
       };
+      const amap =
+        amapPois.length > 0
+          ? matchAmapPoi(poi.title, poi.location.lat, poi.location.lng, amapPois)
+          : null;
       return {
         id: poi.id,
         title: poi.title,
@@ -170,6 +188,7 @@ app.get('/api/places/nearby', async (c) => {
         district: poi.ad_info?.district,
         myStats: stats.myStats,
         communityStats: stats.communityStats,
+        amap: amap ?? undefined,
       };
     });
 
@@ -192,9 +211,16 @@ app.get('/api/places/nearby', async (c) => {
 app.get('/api/places/:poiId/reviews', async (c) => {
   const poiId = c.req.param('poiId');
   const shopName = (c.req.query('shopName') || '').trim();
-  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(
-    () => null
-  );
+  const needAmap = c.req.query('needAmap') === '1';
+  const qLat = Number(c.req.query('lat'));
+  const qLng = Number(c.req.query('lng'));
+
+  const [resolvedAuth, amapFallback] = await Promise.all([
+    resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null),
+    needAmap && c.env.AMAP_WEB_KEY && shopName && Number.isFinite(qLat) && Number.isFinite(qLng)
+      ? queryAmapSingleShop(c.env.AMAP_WEB_KEY, { lat: qLat, lng: qLng, shopName })
+      : Promise.resolve(null),
+  ]);
   const currentUserId = resolvedAuth?.user.id;
 
   const where = shopName
@@ -331,6 +357,7 @@ app.get('/api/places/:poiId/reviews', async (c) => {
     publicReviews: publicRows
       .filter((r) => !currentUserId || r.user_id !== currentUserId)
       .map((r) => formatReview(r, false)),
+    amap: amapFallback ?? undefined,
   });
 });
 

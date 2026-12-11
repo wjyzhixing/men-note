@@ -81,3 +81,30 @@ export function getMapNavLinks(place: {
     tencent: `https://apis.map.qq.com/uri/v1/marker?marker=coord:${place.lat},${place.lng};title:${name};addr:${addr}&referer=men-note`,
   };
 }
+
+export function getExternalReviewLinks(place: {
+  title: string;
+  city?: string;
+  amapId?: string;
+  lat: number;
+  lng: number;
+}): {
+  dianping: string;
+  xiaohongshu: string;
+  meituan: string;
+  amapDetail: string;
+} {
+  const cleanTitle = place.title.replace(/[（(][^）)]*[）)]/g, '').trim() || place.title;
+  const cityPrefix = place.city ? place.city.replace(/市$/, '') : '';
+  const cityAndName = encodeURIComponent([cityPrefix, cleanTitle].filter(Boolean).join(' '));
+  const exactName = encodeURIComponent(place.title);
+
+  return {
+    dianping: `https://m.dianping.com/shoplist/search?keyword=${cityAndName}`,
+    xiaohongshu: `https://www.xiaohongshu.com/search_result?keyword=${cityAndName}`,
+    meituan: `https://i.meituan.com/s/?w=${exactName}`,
+    amapDetail: place.amapId
+      ? `https://www.amap.com/place/${encodeURIComponent(place.amapId)}`
+      : `https://uri.amap.com/marker?position=${place.lng},${place.lat}&name=${exactName}`,
+  };
+}

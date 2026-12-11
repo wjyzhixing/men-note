@@ -3,6 +3,7 @@ export interface WorkerBindings {
   PHOTOS_BUCKET?: R2Bucket;
   ASSETS?: Fetcher;
   TENCENT_LBS_KEY?: string;
+  AMAP_WEB_KEY?: string;
 }
 
 export interface AuthUser {

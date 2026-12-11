@@ -3,12 +3,14 @@ import {
   ArrowDownUp,
   Check,
   ChevronRight,
+  Clock,
   Compass,
   Copy,
   LocateFixed,
   MapPin,
   Search,
   Share2,
+  Star,
   Utensils,
   X,
 } from 'lucide-react';
@@ -211,8 +213,8 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
 
     if (sortBy === 'score') {
       return [...mapped].sort((a, b) => {
-        const scoreA = a.communityStats.avgScore ?? a.myStats?.avgScore ?? -1;
-        const scoreB = b.communityStats.avgScore ?? b.myStats?.avgScore ?? -1;
+        const scoreA = a.communityStats.avgScore ?? a.myStats?.avgScore ?? a.amap?.rating ?? -1;
+        const scoreB = b.communityStats.avgScore ?? b.myStats?.avgScore ?? b.amap?.rating ?? -1;
         if (scoreB !== scoreA) return scoreB - scoreA;
         return a.distance - b.distance;
       });
@@ -303,7 +305,7 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
               附近找面
             </h1>
             <p className="text-[11px] text-[#8C7C72] mt-0.5">
-              腾讯位置服务探店 · 看口碑 · 一键复制约饭
+              腾讯搜店 · 高德评分人均 · 一键复制约饭
             </p>
           </div>
 
@@ -523,6 +525,14 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
               const nameCopied = copiedIdKey === `${place.id}:name`;
               const addrCopied = copiedIdKey === `${place.id}:addr`;
               const bothCopied = copiedIdKey === `${place.id}:both`;
+              const thumbUrl = place.amap?.photos?.[0];
+              const mergedTags = Array.from(
+                new Set([...(place.communityStats.topTags ?? []), ...(place.amap?.tags ?? [])])
+              ).slice(0, 2);
+              const hasAnyRating =
+                Boolean(place.myStats) ||
+                (place.communityStats.reviewCount > 0 && place.communityStats.avgScore !== null) ||
+                Boolean(place.amap?.rating);
 
               return (
                 <article
@@ -536,57 +546,96 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
                     onClick={() => setSelectedPlace(place)}
                     className="w-full text-left block active:opacity-85"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A] leading-snug flex-1">
-                        {place.title}
-                      </h3>
-                      <span className="shrink-0 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[11px] font-semibold text-[#C65B32] font-mono-receipt">
-                        {formatDistance(place.distance)}
-                      </span>
-                    </div>
-
-                    <div className="mt-1 flex items-center gap-1.5 text-xs text-[#8C7C72]">
-                      <MapPin size={12} className="text-[#E47D55] shrink-0" />
-                      <span className="truncate flex-1">{place.address || place.district}</span>
-                      {shortCat && (
-                        <span className="shrink-0 rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[10px] text-[#8C7C72]">
-                          {shortCat}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Dual Rating Strip */}
-                    <div className="mt-2 flex items-center flex-wrap gap-1.5">
-                      {place.myStats && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-0.5 text-[11px] font-bold text-[#C65B32]">
-                          <BowlScoreIcon fill="full" size={13} />
-                          我评 {place.myStats.avgScore.toFixed(1)} ·{' '}
-                          {REVISIT_META[place.myStats.revisit].label}
-                        </span>
-                      )}
-
-                      {place.communityStats.reviewCount > 0 &&
-                      place.communityStats.avgScore !== null ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF6E3] border border-[#EFE0B3] px-2.5 py-0.5 text-[11px] font-semibold text-[#9E6E16]">
-                          面友 {place.communityStats.avgScore.toFixed(1)} 分（
-                          {place.communityStats.reviewCount}评）
-                        </span>
-                      ) : (
-                        !place.myStats && (
-                          <span className="text-[11px] text-[#A8988C]">
-                            暂无面友评分 · 点开可查看或抢先打分
+                    <div className="flex items-start gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A] leading-snug flex-1">
+                            {place.title}
+                          </h3>
+                          <span className="shrink-0 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[11px] font-semibold text-[#C65B32] font-mono-receipt">
+                            {formatDistance(place.distance)}
                           </span>
-                        )
-                      )}
+                        </div>
 
-                      {place.communityStats.topTags.slice(0, 2).map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[10.5px] text-[#7D6D63]"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-[#8C7C72]">
+                          <MapPin size={12} className="text-[#E47D55] shrink-0" />
+                          <span className="truncate flex-1">{place.address || place.district}</span>
+                          {shortCat && (
+                            <span className="shrink-0 rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[10px] text-[#8C7C72]">
+                              {shortCat}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Multi-Platform Rating & Meta Strip */}
+                        <div className="mt-2 flex items-center flex-wrap gap-1.5">
+                          {place.amap?.rating && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF7E0] border border-[#F0D68A] px-2 py-0.5 text-[11px] font-bold text-[#9E6E16]">
+                              <Star size={11} className="fill-[#E2AC44] text-[#E2AC44]" />
+                              高德 {place.amap.rating.toFixed(1)}
+                            </span>
+                          )}
+
+                          {place.amap?.cost && (
+                            <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
+                              人均 ¥{place.amap.cost}
+                            </span>
+                          )}
+
+                          {place.myStats && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[11px] font-bold text-[#C65B32]">
+                              <BowlScoreIcon fill="full" size={12} />
+                              我评 {place.myStats.avgScore.toFixed(1)} ·{' '}
+                              {REVISIT_META[place.myStats.revisit].label}
+                            </span>
+                          )}
+
+                          {place.communityStats.reviewCount > 0 &&
+                            place.communityStats.avgScore !== null && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF4EE] border border-[#CBE0CD] px-2 py-0.5 text-[11px] font-semibold text-[#4E7552]">
+                                面友 {place.communityStats.avgScore.toFixed(1)}（
+                                {place.communityStats.reviewCount}评）
+                              </span>
+                            )}
+
+                          {!hasAnyRating && (
+                            <span className="text-[11px] text-[#A8988C]">
+                              点开可直达点评/小红书看评价或抢先打分
+                            </span>
+                          )}
+                        </div>
+
+                        {(place.amap?.openTime || mergedTags.length > 0) && (
+                          <div className="mt-1.5 flex items-center flex-wrap gap-1.5 text-[10.5px] text-[#8C7C72]">
+                            {place.amap?.openTime && (
+                              <span className="inline-flex items-center gap-1 text-[#7D6D63]">
+                                <Clock size={10} className="text-[#B5A79D]" />
+                                {place.amap.openTime}
+                              </span>
+                            )}
+                            {mergedTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-1.5 py-0.5 text-[10px] text-[#7D6D63]"
+                              >
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {thumbUrl && (
+                        <img
+                          src={thumbUrl}
+                          alt={place.title}
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-[68px] h-[68px] rounded-2xl object-cover shrink-0 border border-[#EAE0D2] film-photo bg-[#F4EEE4]"
+                        />
+                      )}
                     </div>
                   </button>
 

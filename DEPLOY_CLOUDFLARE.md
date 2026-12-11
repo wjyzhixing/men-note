@@ -47,11 +47,12 @@ npx wrangler r2 bucket create men-note-photos
 ```
 > **零绑卡提示**：如果账号暂未开通 R2，只需把 `wrangler.toml` 里 `[[r2_buckets]]` 那三行注释掉，后端会自动无缝切换为把压缩后的照片（每张 ~150KB）存入 D1 `media_blobs` 表，前端和 API 完全不用改代码！
 
-### 4. 配置腾讯位置服务密钥（用于「附近面馆」定位与探店搜索）
+### 4. 配置定位与评分密钥（用于「附近面馆」搜索与高德口碑人均聚合）
 ```bash
 npx wrangler secret put TENCENT_LBS_KEY
+npx wrangler secret put AMAP_WEB_KEY   # 可选：高德 Web服务 Key，开启高德评分/人均/营业时间/门店实拍图
 ```
-> 密钥以 Cloudflare Worker Secret 方式加密存储，**切勿写入 `wrangler.toml` 或提交到 Git 仓库**。本地联调时可将其写入已 gitignore 的 `.dev.vars` 文件（`TENCENT_LBS_KEY=你的密钥`）。
+> 密钥均以 Cloudflare Worker Secret 方式加密存储，**切勿写入 `wrangler.toml` 或提交到 Git 仓库**。本地联调时可写入已 gitignore 的 `.dev.vars` 文件（`TENCENT_LBS_KEY=...` / `AMAP_WEB_KEY=...`）。
 
 ### 5. 构建并一键发布前后端
 ```bash

@@ -3,12 +3,15 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   Check,
+  Clock,
   Copy,
+  ExternalLink,
   MapPin,
   Navigation,
   Phone,
   Share2,
   Sparkles,
+  Star,
   Utensils,
   X,
 } from 'lucide-react';
@@ -21,7 +24,12 @@ import {
   type WishItem,
 } from '../types/noodle';
 import { apiPlaceReviews, resolveApiUrl } from '../services/api';
-import { copyToClipboard, formatDistance, getMapNavLinks } from '../utils/location';
+import {
+  copyToClipboard,
+  formatDistance,
+  getExternalReviewLinks,
+  getMapNavLinks,
+} from '../utils/location';
 import { BowlScoreIcon, RubberStamp } from './icons/NoodleIcons';
 
 interface PlaceDetailSheetProps {
@@ -58,7 +66,16 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     setLoading(true);
     setReviewsData(null);
 
-    apiPlaceReviews(place.id, place.title, token)
+    apiPlaceReviews(
+      place.id,
+      {
+        shopName: place.title,
+        lat: place.location.lat,
+        lng: place.location.lng,
+        needAmap: !place.amap,
+      },
+      token
+    )
       .then((res) => {
         if (!cancelled) setReviewsData(res);
       })
@@ -120,9 +137,19 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
   if (!place) return null;
 
+  const amapInfo = place.amap ?? reviewsData?.amap ?? null;
+
   const navLinks = getMapNavLinks({
     title: place.title,
     address: place.address,
+    lat: place.location.lat,
+    lng: place.location.lng,
+  });
+
+  const reviewLinks = getExternalReviewLinks({
+    title: place.title,
+    city: place.city,
+    amapId: amapInfo?.amapId,
     lat: place.location.lat,
     lng: place.location.lng,
   });
@@ -214,6 +241,24 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-4 space-y-4">
+          {/* Shop Photos Gallery from Amap (if available) */}
+          {amapInfo && amapInfo.photos.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
+              {amapInfo.photos.map((photoUrl, idx) => (
+                <img
+                  key={photoUrl}
+                  src={photoUrl}
+                  alt={`${place.title} 实拍 ${idx + 1}`}
+                  loading="lazy"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                  className="h-28 w-40 rounded-2xl object-cover shrink-0 border border-[#EAE0D2] film-photo bg-[#F4EEE4]"
+                />
+              ))}
+            </div>
+          )}
+
           {/* Shop Info Card */}
           <section className="paper-card rounded-[22px] p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
@@ -242,6 +287,12 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                 <MapPin size={14} className="text-[#E47D55] shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{place.address || '暂无详细门牌地址'}</span>
               </div>
+              {(amapInfo?.openTimeWeek || amapInfo?.openTime) && (
+                <div className="flex items-start gap-2 text-[#6B5B53]">
+                  <Clock size={13} className="text-[#E2AC44] shrink-0 mt-0.5" />
+                  <span>营业时间：{amapInfo.openTimeWeek || amapInfo.openTime}</span>
+                </div>
+              )}
               {place.tel && (
                 <a
                   href={`tel:${place.tel.split(';')[0].trim()}`}
@@ -250,6 +301,18 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                   <Phone size={13} className="shrink-0" />
                   <span>{place.tel.split(';')[0].trim()}（点击拨号问排队）</span>
                 </a>
+              )}
+              {amapInfo && amapInfo.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {amapInfo.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-md bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5 text-[10.5px] text-[#7D6D63]"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -325,6 +388,123 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               >
                 腾讯地图
               </a>
+            </div>
+          </section>
+
+          {/* Multi-Platform Score Comparison & Direct External Review Links */}
+          <section className="paper-card rounded-[22px] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Star size={15} className="text-[#E2AC44] fill-[#E2AC44]" />
+                <h3 className="font-serif-jp text-[15px] font-bold text-[#3B2F2A]">
+                  多平台口碑参考
+                </h3>
+              </div>
+              {amapInfo?.cost && (
+                <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2.5 py-0.5 text-[11px] font-semibold text-[#6B5B53] font-mono-receipt">
+                  高德参考人均 ¥{amapInfo.cost}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {/* Amap Score Tile */}
+              <div className="rounded-2xl bg-[#FFFBF0] border border-[#F2E2B6] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#9E6E16]">高德地图评分</span>
+                  <Star size={12} className="text-[#E2AC44] fill-[#E2AC44]" />
+                </div>
+                {amapInfo?.rating ? (
+                  <div className="mt-1.5 flex items-baseline gap-1">
+                    <span className="font-hand text-[28px] font-bold text-[#C28612] leading-none tabular-nums">
+                      {amapInfo.rating.toFixed(1)}
+                    </span>
+                    <span className="text-[11px] text-[#9E6E16]/80">/ 5.0</span>
+                  </div>
+                ) : (
+                  <div className="mt-2 text-xs font-medium text-[#A8988C]">
+                    {loading ? '匹配高德评分中…' : '暂无高德评分'}
+                  </div>
+                )}
+                <p className="mt-1 text-[10.5px] text-[#8C7C72] truncate">
+                  {amapInfo?.cost
+                    ? `参考人均 ¥${amapInfo.cost}/人`
+                    : amapInfo?.businessArea
+                      ? `${amapInfo.businessArea}商圈`
+                      : '实时商户口碑'}
+                </p>
+              </div>
+
+              {/* MenNote Community Score Tile */}
+              <div className="rounded-2xl bg-[#FDF7F2] border border-[#F4D8C7] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#C65B32]">麺と私 · 面友分</span>
+                  <BowlScoreIcon fill="full" size={14} />
+                </div>
+                {displayAvgScore !== null ? (
+                  <div className="mt-1.5 flex items-baseline gap-1">
+                    <span className="font-hand text-[28px] font-bold text-[#E47D55] leading-none tabular-nums">
+                      {displayAvgScore.toFixed(1)}
+                    </span>
+                    <span className="text-[11px] text-[#C65B32]/80">/ 5.0</span>
+                  </div>
+                ) : (
+                  <div className="mt-2 text-xs font-medium text-[#A8988C]">待首位面友打分</div>
+                )}
+                <p className="mt-1 text-[10.5px] text-[#8C7C72] truncate">
+                  {displayReviewCount > 0
+                    ? `共 ${displayReviewCount} 条手账评价`
+                    : '写下你的真实吃面感受'}
+                </p>
+              </div>
+            </div>
+
+            {/* 1-Tap Direct Jump to Full Reviews on Major Platforms */}
+            <div className="pt-2 paper-dashed space-y-2">
+              <div className="text-[11px] font-semibold text-[#6B5B53]">
+                去各平台看真实文字评价与晒图
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={reviewLinks.dianping}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#FFF4EE] border border-[#F5D2BE] px-3 py-2 text-[11.5px] font-semibold text-[#C85A26] flex items-center justify-between active:scale-95 transition-transform"
+                >
+                  <span>大众点评看评价</span>
+                  <ExternalLink size={12} className="shrink-0 opacity-75" />
+                </a>
+                <a
+                  href={reviewLinks.xiaohongshu}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#FDF2F3] border border-[#F3CDD2] px-3 py-2 text-[11.5px] font-semibold text-[#C24558] flex items-center justify-between active:scale-95 transition-transform"
+                >
+                  <span>小红书看探店图</span>
+                  <ExternalLink size={12} className="shrink-0 opacity-75" />
+                </a>
+                <a
+                  href={reviewLinks.meituan}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#FFF9E6] border border-[#F2DF9F] px-3 py-2 text-[11.5px] font-semibold text-[#9A6F0F] flex items-center justify-between active:scale-95 transition-transform"
+                >
+                  <span>美团查团购口碑</span>
+                  <ExternalLink size={12} className="shrink-0 opacity-75" />
+                </a>
+                <a
+                  href={reviewLinks.amapDetail}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-[#EEF5F7] border border-[#C6DEE6] px-3 py-2 text-[11.5px] font-semibold text-[#2E6B84] flex items-center justify-between active:scale-95 transition-transform"
+                >
+                  <span>高德看门店详情</span>
+                  <ExternalLink size={12} className="shrink-0 opacity-75" />
+                </a>
+              </div>
+              <p className="text-[10.5px] text-[#9A8B81] leading-relaxed">
+                第三方逐条文字评论受平台权限限制无法直接抓取，点上方可一键直达原平台看真实评价与实拍。
+              </p>
             </div>
           </section>
 

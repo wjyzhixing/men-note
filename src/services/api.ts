@@ -205,12 +205,24 @@ export function apiNearbyPlaces(
 
 export function apiPlaceReviews(
   poiId: string,
-  shopName?: string,
+  options?: {
+    shopName?: string;
+    lat?: number;
+    lng?: number;
+    needAmap?: boolean;
+  },
   token?: string
 ): Promise<PlaceReviewsResponse> {
-  const qs = shopName ? `?shopName=${encodeURIComponent(shopName)}` : '';
+  const qs = new URLSearchParams();
+  if (options?.shopName) qs.set('shopName', options.shopName);
+  if (options?.needAmap && options.lat !== undefined && options.lng !== undefined) {
+    qs.set('needAmap', '1');
+    qs.set('lat', String(options.lat));
+    qs.set('lng', String(options.lng));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return apiRequest<PlaceReviewsResponse>(
-    `/api/places/${encodeURIComponent(poiId)}/reviews${qs}`,
+    `/api/places/${encodeURIComponent(poiId)}/reviews${suffix}`,
     { method: 'GET' },
     token
   );

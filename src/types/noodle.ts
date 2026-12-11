@@ -82,6 +82,17 @@ export interface WishItem {
   dirty?: boolean;
 }
 
+export interface ExternalAmapInfo {
+  amapId: string;
+  rating: number | null;
+  cost: number | null;
+  openTime?: string;
+  openTimeWeek?: string;
+  tags: string[];
+  businessArea?: string;
+  photos: string[];
+}
+
 export interface NearbyPlace {
   id: string;
   title: string;
@@ -103,6 +114,7 @@ export interface NearbyPlace {
     avgScore: number | null;
     topTags: string[];
   };
+  amap?: ExternalAmapInfo;
 }
 
 export interface PlaceReviewItem {
@@ -131,6 +143,7 @@ export interface PlaceReviewsResponse {
   };
   myReviews: PlaceReviewItem[];
   publicReviews: PlaceReviewItem[];
+  amap?: ExternalAmapInfo;
 }
 
 export interface ResolvedLocation {

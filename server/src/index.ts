@@ -167,6 +167,7 @@ ensureColumn('wishes', 'lat', 'REAL');
 ensureColumn('wishes', 'lng', 'REAL');
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
+const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
 const LBS_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
 
 function outOfChinaNode(lat: number, lng: number): boolean {
@@ -218,6 +219,133 @@ async function fetchCachedTencent<T>(url: string, cacheKey?: string, ttlMs = 300
     LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, data });
   }
   return data;
+}
+
+interface NodeAmapExternal {
+  amapId: string;
+  rating: number | null;
+  cost: number | null;
+  openTime?: string;
+  openTimeWeek?: string;
+  tags: string[];
+  businessArea?: string;
+  photos: string[];
+}
+
+interface NodeAmapPoi {
+  id: string;
+  name: string;
+  location?: string;
+  business?: {
+    rating?: string;
+    cost?: string;
+    opentime_today?: string;
+    opentime_week?: string;
+    keytag?: string;
+    tag?: string;
+    rectag?: string;
+    business_area?: string;
+  };
+  photos?: Array<{ url?: string }>;
+}
+
+function haversineNode(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizeCoreTitleNode(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[\s·•\-_,.，。!！?？'"“”‘’/\\|]+/g, '')
+    .trim();
+}
+
+function matchAmapPoiNode(
+  title: string,
+  lat: number,
+  lng: number,
+  amapPois: NodeAmapPoi[]
+): NodeAmapExternal | null {
+  const aCore = normalizeCoreTitleNode(title);
+  if (!aCore || amapPois.length === 0) return null;
+  let best: { poi: NodeAmapPoi; score: number } | null = null;
+  for (const cand of amapPois) {
+    const bCore = normalizeCoreTitleNode(cand.name);
+    if (!bCore) continue;
+    let sim = 0;
+    if (aCore === bCore) sim = 0.95;
+    else if (aCore.length >= 2 && bCore.length >= 2 && (aCore.includes(bCore) || bCore.includes(aCore))) sim = 0.85;
+    else {
+      const aSet = new Set(Array.from(aCore));
+      const bSet = new Set(Array.from(bCore));
+      let inter = 0;
+      for (const ch of aSet) if (bSet.has(ch)) inter += 1;
+      sim = inter / Math.max(aSet.size, bSet.size);
+    }
+    if (sim < 0.55) continue;
+    let dist = 9999;
+    if (cand.location?.includes(',')) {
+      const [cLng, cLat] = cand.location.split(',').map(Number);
+      if (Number.isFinite(cLat) && Number.isFinite(cLng)) dist = haversineNode(lat, lng, cLat, cLng);
+    }
+    if (dist > 300) continue;
+    const score = sim + Math.max(0, 1 - dist / 300) * 0.25;
+    if (!best || score > best.score) best = { poi: cand, score };
+  }
+  if (!best) return null;
+  const biz = best.poi.business ?? {};
+  const ratingNum = biz.rating ? Number(biz.rating) : NaN;
+  const costNum = biz.cost ? Number(biz.cost) : NaN;
+  const tags = Array.from(
+    new Set(
+      [biz.keytag, biz.rectag, ...(biz.tag ? biz.tag.split(/[,，;；\s]+/) : [])]
+        .map((t) => (t || '').trim())
+        .filter((t) => t.length > 0 && t.length <= 12)
+    )
+  ).slice(0, 4);
+  const photos = (best.poi.photos ?? [])
+    .map((p) => (p.url || '').trim())
+    .filter((u) => u.startsWith('http://') || u.startsWith('https://'))
+    .map((u) => u.replace(/^http:\/\//, 'https://'))
+    .slice(0, 3);
+  return {
+    amapId: best.poi.id,
+    rating: Number.isFinite(ratingNum) && ratingNum > 0 ? Number(ratingNum.toFixed(1)) : null,
+    cost: Number.isFinite(costNum) && costNum > 0 ? Math.round(costNum) : null,
+    openTime: biz.opentime_today?.trim() || undefined,
+    openTimeWeek: biz.opentime_week?.trim() || undefined,
+    tags,
+    businessArea: biz.business_area?.trim() || undefined,
+    photos,
+  };
+}
+
+async function queryAmapNode(params: URLSearchParams, cacheKey: string, ttlMs = 300_000): Promise<NodeAmapPoi[]> {
+  if (!AMAP_WEB_KEY) return [];
+  const hit = LBS_CACHE.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) return hit.data as NodeAmapPoi[];
+  try {
+    params.set('key', AMAP_WEB_KEY);
+    const res = await fetch(`https://restapi.amap.com/v5/place/around?${params.toString()}`);
+    const data = (await res.json()) as { status?: string; pois?: NodeAmapPoi[] };
+    if (res.ok && data.status === '1' && Array.isArray(data.pois)) {
+      if (LBS_CACHE.size > 300) LBS_CACHE.clear();
+      LBS_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: data.pois });
+      return data.pois;
+    }
+  } catch {
+    // ignore amap failures gracefully
+  }
+  return [];
 }
 
 function resolveOptionalUser(authHeader: string | undefined): AuthUser | null {
@@ -301,6 +429,7 @@ app.get('/api/health', (c) => {
     service: 'men-note-node',
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
+    amapEnabled: Boolean(AMAP_WEB_KEY),
     disk: DATA_DIR,
     time: Date.now(),
   });
@@ -470,21 +599,38 @@ app.get('/api/places/nearby', async (c) => {
       cacheKey = `search:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}:${radius}:${page}:${pageSize}:${kw}`;
     }
 
-    const res = await fetchCachedTencent<{
-      status: number;
-      message?: string;
-      count?: number;
-      data?: Array<{
-        id: string;
-        title: string;
-        address: string;
-        tel?: string;
-        category: string;
-        location: { lat: number; lng: number };
-        _distance?: number;
-        ad_info?: { city?: string; district?: string };
-      }>;
-    }>(url, cacheKey, 300_000);
+    const amapParams = new URLSearchParams({
+      location: `${gcj.lng.toFixed(6)},${gcj.lat.toFixed(6)}`,
+      types: '050000',
+      radius: String(Math.min(10000, Math.max(500, radius))),
+      sortrule: 'distance',
+      show_fields: 'business,photos',
+      page_size: '25',
+      page_num: String(page),
+    });
+    if (mode !== 'all' || keyword) {
+      amapParams.set('keywords', keyword || '面馆');
+    }
+    const amapCacheKey = `amap:${gcj.lat.toFixed(3)},${gcj.lng.toFixed(3)}:${radius}:${page}:${mode === 'all' && !keyword ? '_all_' : keyword || '面馆'}`;
+
+    const [res, amapPois] = await Promise.all([
+      fetchCachedTencent<{
+        status: number;
+        message?: string;
+        count?: number;
+        data?: Array<{
+          id: string;
+          title: string;
+          address: string;
+          tel?: string;
+          category: string;
+          location: { lat: number; lng: number };
+          _distance?: number;
+          ad_info?: { city?: string; district?: string };
+        }>;
+      }>(url, cacheKey, 300_000),
+      queryAmapNode(amapParams, amapCacheKey, 300_000),
+    ]);
 
     if (res.status !== 0) {
       return c.json({ error: res.message || `腾讯位置服务错误 (${res.status})` }, 502);
@@ -544,6 +690,11 @@ app.get('/api/places/nearby', async (c) => {
             }
           : undefined;
 
+      const amap =
+        amapPois.length > 0
+          ? matchAmapPoiNode(poi.title, poi.location.lat, poi.location.lng, amapPois)
+          : null;
+
       return {
         id: poi.id,
         title: poi.title,
@@ -560,6 +711,7 @@ app.get('/api/places/nearby', async (c) => {
           avgScore: pub.length > 0 ? Number((pubSum / pub.length).toFixed(1)) : null,
           topTags,
         },
+        amap: amap ?? undefined,
       };
     });
 
@@ -577,10 +729,30 @@ app.get('/api/places/nearby', async (c) => {
   }
 });
 
-app.get('/api/places/:poiId/reviews', (c) => {
+app.get('/api/places/:poiId/reviews', async (c) => {
   const poiId = c.req.param('poiId');
   const shopName = (c.req.query('shopName') || '').trim();
+  const needAmap = c.req.query('needAmap') === '1';
+  const qLat = Number(c.req.query('lat'));
+  const qLng = Number(c.req.query('lng'));
   const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+
+  let amapFallback: NodeAmapExternal | null = null;
+  if (needAmap && AMAP_WEB_KEY && shopName && Number.isFinite(qLat) && Number.isFinite(qLng)) {
+    const cleanKw = normalizeCoreTitleNode(shopName) || shopName;
+    const p = new URLSearchParams({
+      location: `${qLng.toFixed(6)},${qLat.toFixed(6)}`,
+      keywords: cleanKw,
+      types: '050000',
+      radius: '400',
+      sortrule: 'distance',
+      show_fields: 'business,photos',
+      page_size: '5',
+      page_num: '1',
+    });
+    const list = await queryAmapNode(p, `amap-one:${qLat.toFixed(3)},${qLng.toFixed(3)}:${cleanKw}`, 1800_000);
+    amapFallback = matchAmapPoiNode(shopName, qLat, qLng, list);
+  }
 
   const sql = shopName
     ? `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
@@ -671,6 +843,7 @@ app.get('/api/places/:poiId/reviews', (c) => {
     publicReviews: pub
       .filter((r) => !currentUser || String(r.user_id) !== currentUser.id)
       .map((r) => fmt(r, false)),
+    amap: amapFallback ?? undefined,
   });
 });
 
