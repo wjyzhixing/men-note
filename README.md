@@ -294,7 +294,8 @@ men-note/
 ├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker，含 v3.4–3.5 全量对齐）
 ├── tests/                             # Vitest 自动化测试（24 项：v34-rules / v34-integration / v35-shop-index / v35-storage-sync）
 ├── scripts/
-│   └── backup-d1.sh                   # Cloudflare D1 一键本地备份脚本（自动保留近 30 份）
+│   ├── backup-d1.sh                   # Cloudflare D1 一键本地备份脚本（自动保留近 30 份）
+│   └── upgrade-cloudflare.sh          # Cloudflare 本地一键安全升级脚本（质检→备份→迁移→部署→线上抽检）
 ├── docs/
 │   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v3.5）
 │   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 完整产品规格说明书
@@ -351,10 +352,12 @@ npx wrangler secret put AI_BASE_URL
 npx wrangler secret put AI_API_KEY
 npx wrangler secret put AI_MODEL
 
-# 构建前端并一键上线
-pnpm run deploy
+# 推荐：日常迭代开发完成后本地一键安全升级 Cloudflare（先 --dry-run 预演，再正式执行）
+pnpm run upgrade:cf -- --dry-run
+pnpm run upgrade:cf
 
-# 日常一键本地备份远程生产 D1 数据
+# 或手动分步部署与备份
+pnpm run deploy
 pnpm run backup:d1
 ```
 

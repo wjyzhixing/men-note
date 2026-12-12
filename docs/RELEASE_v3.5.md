@@ -75,6 +75,16 @@ git push origin main
 
 主站域名：`https://noodle.whmjack.cc.cd`（及 `https://men-note.wjy19971220.workers.dev`）
 
+> **推荐：直接使用一键安全升级脚本**（已串联「本地质检 → 远程 D1 行数留底与导出备份 → 增量迁移 → Worker 发布 → 线上 `/api/health` 与私密图 401 抽检」全步骤）：
+> ```bash
+> # 1. 先做只读预演（不改线上库、不部署）
+> pnpm run upgrade:cf -- --dry-run
+>
+> # 2. 确认无误后执行正式升级（会交互确认一次）
+> pnpm run upgrade:cf
+> ```
+> 若需逐步手工执行，可按下方 1~5 分步操作：
+
 ### 1. 执行远程 D1 增量迁移（`0004_v35_footprint_wish_archive.sql`）
 
 ```bash
