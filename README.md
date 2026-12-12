@@ -42,43 +42,61 @@
 
 ---
 
-## 📸 界面一览（v3.2 · iPhone 390×844 实机视口）
+## 📸 界面一览（v3.4 · iPhone 390×844 实机视口）
 
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="docs/screenshots/01-home.png" alt="日系暖纸手账首页" width="195" /><br/>
-      <sub><b>面账首页</b> · 站酷快乐体 / AI 入口 / 5 栏底导</sub>
+      <img src="docs/screenshots/01-home.png" alt="日系暖纸手账首页（v3.4）" width="195" /><br/>
+      <sub><b>面账首页 (v3.4)</b> · 示例隔离计 0 碗 · 真实同步态</sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/02-nearby.png" alt="附近找面列表模式" width="195" /><br/>
-      <sub><b>附近找面列表</b> · 列表/地图切换 + 高德口碑实拍</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/07-nearby-map.png" alt="附近地图找店（v3.2）" width="195" /><br/>
-      <sub><b>附近地图找店 (v3.2)</b> · 马卡龙底图 + 面碗气泡标点</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/08-place-route.png" alt="站内多模式路线规划（v3.2）" width="195" /><br/>
-      <sub><b>站内路线规划 (v3.2)</b> · 4 模式轨迹折线 + 逐段指引</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/03-place-detail.png" alt="门店探店档案" width="195" /><br/>
-      <sub><b>门店探店档案</b> · 双平台口碑对照 + 直达点评/小红书</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/04-ai-sommelier.png" alt="AI 选面小助手（v3.1 实时天气）" width="195" /><br/>
-      <sub><b>AI 选面小助手 (v3.1)</b> · 实时天气胶囊 + 真店推荐</sub>
+      <img src="docs/screenshots/09-entry-private.png" alt="默认私密记一碗（v3.4）" width="195" /><br/>
+      <sub><b>私密记一碗 (v3.4)</b> · 顶栏「仅自己可见」锁标</sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="195" /><br/>
       <sub><b>打卡海报工坊</b> · 花束手账 3:4 2x 高清 Canvas 海报</sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆" width="195" /><br/>
-      <sub><b>我的面食小馆</b> · 口味 DNA 分布与 8 枚手绘印章</sub>
+      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆（v3.4）" width="195" /><br/>
+      <sub><b>我的面食小馆 (v3.4)</b> · 隐私 / 回收站 / ZIP 备份中心</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/02-nearby.png" alt="附近找面列表模式" width="195" /><br/>
+      <sub><b>附近找面列表</b> · 列表/地图切换 + 高德口碑实拍</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/07-nearby-map.png" alt="附近地图找店" width="195" /><br/>
+      <sub><b>附近地图找店</b> · 马卡龙底图 + 面碗气泡标点</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/03-place-detail.png" alt="门店探店档案" width="195" /><br/>
+      <sub><b>门店探店档案</b> · 双平台口碑对照 + 直达点评/小红书</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/08-place-route.png" alt="站内多模式路线规划与到达提醒（v3.4）" width="195" /><br/>
+      <sub><b>站内路线与到达提醒 (v3.4)</b> · 4 模式折线 + 预计到店打烊提示</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/04-ai-sommelier.png" alt="AI 严格条件选面（v3.4）" width="195" /><br/>
+      <sub><b>AI 严格条件选面 (v3.4)</b> · 必选/优先条件 + 核验/待确认分组</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/10-backup-zip.png" alt="离线完整 ZIP 备份与预演恢复（v3.4）" width="195" /><br/>
+      <sub><b>离线完整 ZIP 备份 (v3.4)</b> · SHA-256 打包照片 + 差异预演</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/11-trash-bin.png" alt="30 天回收站（v3.4）" width="195" /><br/>
+      <sub><b>30 天回收站 (v3.4)</b> · 误删撤销 · 恢复默认私密</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/12-privacy-hub.png" alt="隐私与已发布管理（v3.4）" width="195" /><br/>
+      <sub><b>隐私与已发布管理 (v3.4)</b> · 公开快照清单 · 随时撤回</sub>
     </td>
   </tr>
 </table>
@@ -104,9 +122,9 @@
 
 ---
 
-## 🤖 AI 选面小助手：4 阶段 Workflow + Tools 架构（v3.0）
+## 🤖 AI 选面小助手：4 阶段严格条件 Workflow + Tools 架构（v3.0 → v3.4）
 
-采用 **确定性 4 阶段工作流 + 结构化工具调用**（固定最多 2 次 LLM 调用 + Stage 2 全并发 Tools + Stage 4 `poiId` 白名单防幻觉校验），确保零假店、快响应、高可用：
+采用 **确定性 4 阶段工作流 + 否定优先硬条件引擎 + 结构化工具调用**（固定最多 2 次 LLM 调用 + Stage 2 全并发 Tools + 按需实测步行路线核验 + Stage 4 `poiId` 白名单与忌口菜品净化），确保零假店、不越界、快响应、高可用：
 
 ```mermaid
 flowchart TD
@@ -162,26 +180,26 @@ flowchart LR
 
 ---
 
-## 🏗️ 离线优先 + 双云同构架构
+## 🏗️ 离线优先 + 空间隔离 + 双云同构架构（v3.4）
 
-同一套前端 PWA（IndexedDB v3 + Workbox）与同构 Hono REST API，同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
+同一套前端 PWA（IndexedDB Dexie v4 多账号空间隔离 + Workbox）与同构 Hono REST API（Sync v2 + `public_contributions` 公开快照隔离），同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
 
 ```mermaid
 flowchart TD
-    subgraph Client["📱 iPhone Safari / PWA（离线优先）"]
-        UI["React 19 + TypeScript + Tailwind v4<br/>站酷快乐体异步分包 + 5 栏对称底导"]
-        IDB["IndexedDB (Dexie.js v3)<br/>面账 · 想吃清单 · 软删除墓碑 · 草稿"]
-        SW["Workbox Service Worker<br/>离线 App Shell · 图片缓存 · 字体分包缓存"]
-        Canvas["Canvas 2D 海报引擎<br/>花束手账 / 面馆小票 / 拍立得"]
-        Sync["离线优先双向同步引擎 + SSE AI 流客户端"]
+    subgraph Client["📱 iPhone Safari / PWA（离线优先 · 多账号隔离）"]
+        UI["React 19 + TypeScript + Tailwind v4<br/>站酷快乐体异步分包 + 5 栏对称底导 + AuthImage"]
+        IDB["IndexedDB (Dexie.js v4 · spaceId 物理隔离)<br/>spaceEntries · spaceWishes · syncOps · conflicts · drafts"]
+        SW["Workbox Service Worker<br/>离线 App Shell · 字体分包 · 仅缓存 pub-* 公开图"]
+        Backup["离线完整 ZIP 归档 (fflate + SHA-256)<br/>去重媒体打包 · 差异预演恢复 · 隔离暂存"]
+        Sync["Sync v2 引擎 (change_seq / opId / localRev) + SSE AI 客户端"]
     end
 
-    UI --> IDB & Canvas & Sync
-    SW -.离线缓存静态资源/图片/字体.-> UI
+    UI --> IDB & Backup & Sync
+    SW -.离线缓存静态资源/字体.-> UI
 
     subgraph ServerB["☁️ 主开发架构：Cloudflare Workers 全家桶"]
-        CFWorker["Cloudflare Workers + Hono<br/>Workers Assets + /api/sync + /api/places + /api/ai"]
-        D1["Cloudflare D1 (SQLite)<br/>users · entries · wishes · media_blobs"]
+        CFWorker["Cloudflare Workers + Hono<br/>/api/sync/v2 · /api/contributions · /api/uploads(鉴权) · /api/places · /api/ai"]
+        D1["Cloudflare D1 (SQLite · 0001~0003 增量迁移)<br/>users · entries · wishes · media_blobs · public_contributions · sync_counters"]
         WAI["Cloudflare Workers AI<br/>Qwen3-30B-A3B (10k Neurons/日兜底)"]
         CFWorker --> D1 & WAI
     end
@@ -189,16 +207,17 @@ flowchart TD
     subgraph External["🌐 外部开放服务（全部由 Worker Secret / 安全代理鉴权）"]
         QQ["腾讯位置服务 LBS<br/>逆地理 / 商圈 / 附近搜店 / 多模式路线规划"]
         Amap["高德 Web服务 v5 & JS API 2.0<br/>评分 / 实时天气 / 马卡龙底图 (/_AMapService 安全代理)"]
-        DeepSeek["DeepSeek OpenAI 兼容 API<br/>AI 选面主推理引擎 (low-effort 提速)"]
+        Baidu["百度地图 Place v3 (v3.3 可选门控)<br/>BAIDU_ENABLED=1 时启用三源口碑融合"]
+        DeepSeek["DeepSeek OpenAI 兼容 API<br/>AI 选面主推理引擎 (low-effort + R7 严格条件)"]
     end
 
     subgraph ServerA["🇨🇳 国内直连容器（Sealos / Docker）"]
-        NodeAPI["Node 22 + Hono API<br/>node:sqlite (WAL) + /data 持久卷"]
+        NodeAPI["Node 22 + Hono API (v3.4 同构对齐)<br/>node:sqlite (WAL) + /data 持久卷"]
     end
 
     Sync <-->|"HTTPS 同源 REST & SSE"| CFWorker
     Sync <-->|"HTTPS 同源 REST & SSE"| NodeAPI
-    CFWorker --> QQ & Amap & DeepSeek
+    CFWorker --> QQ & Amap & Baidu & DeepSeek
 ```
 
 ---
@@ -209,41 +228,54 @@ flowchart TD
 men-note/
 ├── src/                               # 前端 React 19 + TypeScript PWA
 │   ├── components/
-│   │   ├── AiNoodleSheet.tsx          # v3.0–3.1 AI 选面小助手暖纸抽屉（SSE 进度 + 实时天气胶囊 + 真店卡片）
-│   │   ├── PlaceDetailSheet.tsx       # v2.1–3.2 店铺探店档案（实拍画廊 + 站内地图路线 + 双平台评分对照）
-│   │   ├── PlaceRoutePanel.tsx        # v3.2 站内多模式路线规划面板（步行/骑行/公交地铁/驾车 + 逐段指引）
-│   │   ├── NoodleMapView.tsx          # v3.2 手账风高德 2.0 交互地图组件（马卡龙底图 + 面碗标点 + 路线折线）
+│   │   ├── AiNoodleSheet.tsx          # v3.0–3.4 AI 选面小助手（R7 可编辑硬/软条件 + 核验/待确认分组）
+│   │   ├── PlaceDetailSheet.tsx       # v2.1–3.4 店铺探店档案（实拍画廊 + 站内地图路线 + 双平台口碑）
+│   │   ├── PlaceRoutePanel.tsx        # v3.2–3.4 站内多模式路线规划 + 预计到达时间与打烊/午休提醒
+│   │   ├── NoodleMapView.tsx          # v3.2 手账风高德 2.0 交互地图组件（马卡龙底图 + 面碗标点 + 折线）
+│   │   ├── PublishReviewSheet.tsx     # v3.4 显式发布面友评价抽屉（仅评分 / 140字短评 + 0~1 图预览）
+│   │   ├── PrivacyReviewsModal.tsx    # v3.4 隐私与已发布管理（旧版暂停清单 + 单条/批量撤回）
+│   │   ├── TrashModal.tsx             # v3.4 30 天回收站（剩余天数、恢复私密、二次确认彻底删除）
+│   │   ├── BackupModal.tsx            # v3.4 离线完整 ZIP / JSON 导出与非破坏性差异预演恢复
+│   │   ├── SyncConflictModal.tsx      # v3.4 多端编辑冲突三选一处理弹窗
+│   │   ├── GuestMergeModal.tsx        # v3.4 游客→首登幂等选择性合并向导
+│   │   ├── AuthImage.tsx              # v3.4 私密手账照片 Bearer 鉴权与内存 Blob 清理组件
 │   │   ├── ErrorBoundary.tsx          # v3.1 暖纸风全局错误兜底恢复页
 │   │   ├── BottomNav.tsx              # 5 栏对称底部导航（面账 / 附近 / + 记一碗 / 清单 / 我的）
-│   │   ├── EntryFormSheet.tsx         # 记一碗表单（含「选附近面馆」与匿名公开评价开关）
-│   │   ├── EntryDetailView.tsx        # 博客风详情页（含地址复制与地图导航）
+│   │   ├── EntryFormSheet.tsx         # 记一碗表单（默认「仅自己可见」锁标 + 选附近面馆 + 空间草稿）
+│   │   ├── EntryDetailView.tsx        # 博客风详情页（含分享给面友入口、示例作模板与移入回收站）
 │   │   ├── PosterStudioModal.tsx      # 3 套 2x 高清 Canvas 打卡海报工坊
-│   │   ├── CloudAccountModal.tsx      # 跨手机云端账号与同步管理弹窗
+│   │   ├── CloudAccountModal.tsx      # 跨手机云端账号、7 态同步状态与锁定/清空退出管理
 │   │   └── icons/NoodleIcons.tsx      # 全套定制手绘 SVG 图标与橡皮印章
 │   ├── pages/
-│   │   ├── JournalHome.tsx            # 面账首页（手账流 / 拍立得墙 + AI 荐面快捷栏）
+│   │   ├── JournalHome.tsx            # 面账首页（示例隔离计数 + 真实同步胶囊 + 手账流/拍立得墙）
 │   │   ├── NearbyPage.tsx             # 附近找面雷达（列表/地图双视图 + 会话缓存 + 高德口碑）
-│   │   └── PavilionPage.tsx           # 想吃清单 + 我的面食小馆（统计 / 红黑榜 / 勋章 / 备份）
-│   ├── db/                            # Dexie IndexedDB v3 封装与《花束》风示例手账
-│   ├── services/                      # api.ts（含路线缓存）、sync.ts（LWW 双向同步）、ai.ts（SSE 流式解析）
-│   └── utils/                         # amapLoader.ts（高德安全代理加载器）、location.ts、posterRenderer.ts、image.ts
+│   │   └── PavilionPage.tsx           # 想吃清单 + 我的面食小馆（真实统计 / 隐私 / 回收站 / ZIP 备份）
+│   ├── db/                            # Dexie IndexedDB v4 多账号隔离空间与示例数据
+│   ├── services/                      # api.ts · sync.ts（Sync v2 引擎）· ai.ts（SSE 流式解析）
+│   └── utils/                         # backup.ts（fflate ZIP）· openHours.ts（ETA 打烊）· authMedia.ts · stats.ts
 ├── worker/                            # Cloudflare Workers + D1 + Workers AI 主后端
 │   ├── migrations/
 │   │   ├── 0001_init.sql              # 基础用户、手账、清单、照片表结构
-│   │   └── 0002_places_and_reviews.sql # 增量迁移：POI 关联与匿名面友评价索引
+│   │   ├── 0002_places_and_reviews.sql # 增量迁移：POI 关联与评价索引
+│   │   └── 0003_v34_reliability.sql   # v3.4 增量迁移：public_contributions / Sync v2 游标 / 30 天回收站 / 媒体可见性
 │   └── src/
-│       ├── index.ts                   # Hono 路由（Auth / Sync / Places / AI SSE / Server-Timing）
-│       ├── places.ts                  # 腾讯 LBS + 高德 v5 融合、WGS-84→GCJ-02、1.3s 硬熔断
-│       └── ai/                        # v3.0 Workflow + Tools 引擎（types / prompts / llm / tools / workflow）
-├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker）
+│       ├── index.ts                   # Hono 路由（Auth / Sync v2 / Contributions / Media 鉴权 / Places / AI SSE）
+│       ├── contributions.ts           # v3.4 独立公开快照发布、克隆公开图与撤回逻辑
+│       ├── syncV2.ts                  # v3.4 单调 change_seq、opId 幂等、版本冲突检测与永久墓碑
+│       ├── storage.ts                 # v3.4 私密/公开媒体隔离存储与撤回即刻 410
+│       ├── places.ts                  # 腾讯 LBS + 高德 v5 + 可选百度 v3（BAIDU_ENABLED=1 门控）
+│       └── ai/                        # v3.0–3.4 Workflow + Tools 引擎（constraints / types / prompts / llm / tools / workflow）
+├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker，含 v34.ts 全量对齐）
+├── tests/                             # Vitest 自动化测试（v34-rules.test.ts + v34-integration.test.ts）
 ├── scripts/
 │   └── backup-d1.sh                   # Cloudflare D1 一键本地备份脚本（自动保留近 30 份）
 ├── docs/
-│   ├── PRD.md                         # 完整产品需求文档（v1.0–v3.0）
+│   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v3.4）
+│   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 可靠与安心迭代完整规格说明书
 │   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
 │   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
-│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书
-│   └── screenshots/                   # 390×844 移动端实机界面截图
+│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v3.4）
+│   └── screenshots/                   # 12 张 390×844 移动端实机界面截图（v3.4）
 ├── wrangler.toml                      # Cloudflare Workers + Assets + D1 + Workers AI 配置
 ├── Dockerfile                         # 多阶段精简 node:22-alpine 镜像
 └── .github/workflows/
