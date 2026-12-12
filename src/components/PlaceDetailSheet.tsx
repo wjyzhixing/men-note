@@ -1,11 +1,14 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   BookmarkCheck,
   BookmarkPlus,
   Check,
+  ChevronRight,
   Clock,
   Copy,
   ExternalLink,
+  Lock,
   MapPin,
   Navigation,
   Phone,
@@ -22,6 +25,8 @@ import {
   type PlaceReviewItem,
   type PlaceReviewsResponse,
   type ResolvedLocation,
+  type ShopAggregate,
+  type WishDraftPrefill,
   type WishItem,
 } from '../types/noodle';
 import { apiPlaceReviews } from '../services/api';
@@ -45,9 +50,11 @@ interface PlaceDetailSheetProps {
   token?: string;
   localEntries: NoodleEntry[];
   wishes: WishItem[];
+  shopAggregate?: ShopAggregate | null;
   onClose: () => void;
   onRatePlace: (place: NearbyPlace) => void;
-  onAddWishFromPlace: (place: NearbyPlace) => Promise<void>;
+  onOpenWishEditor: (prefill: WishDraftPrefill) => void;
+  onOpenShopArchive?: (shopKey: string) => void;
   onSelectLocalEntry: (entry: NoodleEntry) => void;
   onShowToast: (msg: string) => void;
 }
@@ -59,16 +66,17 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
   token,
   localEntries,
   wishes,
+  shopAggregate,
   onClose,
   onRatePlace,
-  onAddWishFromPlace,
+  onOpenWishEditor,
+  onOpenShopArchive,
   onSelectLocalEntry,
   onShowToast,
 }) => {
   const [reviewsData, setReviewsData] = useState<PlaceReviewsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'name' | 'addr' | 'both' | null>(null);
-  const [addingWish, setAddingWish] = useState(false);
 
   useEffect(() => {
     if (!place) return;
@@ -192,14 +200,21 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
     }
   };
 
-  const handleWish = async () => {
-    if (alreadyInWish || addingWish) return;
-    setAddingWish(true);
-    try {
-      await onAddWishFromPlace(place);
-    } finally {
-      setAddingWish(false);
-    }
+  const handleWish = () => {
+    onOpenWishEditor({
+      shopName: place.title,
+      source: '附近找面发现',
+      city: place.city,
+      area: place.district || amapInfo?.businessArea,
+      poiId: place.id,
+      address: place.address,
+      tel: place.tel,
+      lat: place.location.lat,
+      lng: place.location.lng,
+      refCost: refCost ?? undefined,
+      refOpenTime,
+      infoUpdatedAt: Date.now(),
+    });
   };
 
   const publicReviews = reviewsData?.publicReviews ?? [];
@@ -420,6 +435,47 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
               initialExpanded={initialRouteOpen}
             />
           </Suspense>
+
+          {/* F3 Private Personal Revisit Summary Banner above public reviews */}
+          {shopAggregate && shopAggregate.totalBowls > 0 && (
+            <section className="rounded-[22px] bg-gradient-to-r from-[#FDF0E9] via-[#FFFDF9] to-[#EEF4EE]/60 border border-[#F4C8B3] p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#4E7552]">
+                    <Lock size={10} />
+                    <span>我在这家吃过（仅自己可见）</span>
+                  </div>
+                  <div className="mt-0.5 text-xs font-bold text-[#3B2F2A]">
+                    共到店 {shopAggregate.visitDays} 天 · 吃过 {shopAggregate.totalBowls} 碗 · 我评{' '}
+                    <span className="font-hand text-base text-[#E47D55]">
+                      {shopAggregate.avgScore?.toFixed(1)}
+                    </span>
+                  </div>
+                </div>
+                {onOpenShopArchive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenShopArchive(shopAggregate.shopKey);
+                    }}
+                    className="shrink-0 inline-flex items-center gap-0.5 rounded-full bg-[#E47D55] px-3 py-1.5 text-[11px] font-bold text-white active:scale-95"
+                  >
+                    <span>看档案</span>
+                    <ChevronRight size={12} />
+                  </button>
+                )}
+              </div>
+              {shopAggregate.activeReminders[0] && (
+                <div className="rounded-xl bg-[#FFF8EB] border border-[#F0D6A8] px-2.5 py-1.5 text-[11px] text-[#8A5A12] flex items-center gap-1.5">
+                  <Bell size={11} className="shrink-0 text-[#D48A1F]" />
+                  <span className="truncate">
+                    下次记得：{shopAggregate.activeReminders[0].text}
+                  </span>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Multi-Platform Score Comparison & Direct External Review Links */}
           <section className="paper-card rounded-[22px] p-4 space-y-3">
@@ -782,7 +838,6 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
         <footer className="shrink-0 px-4 pt-2.5 pb-4 bg-[#FFFDF9]/95 border-t border-[#EAE0D2] safe-bottom flex items-center gap-2.5">
           <button
             type="button"
-            disabled={alreadyInWish || addingWish}
             onClick={handleWish}
             className={`shrink-0 rounded-2xl px-4 py-3 text-xs font-bold border inline-flex items-center gap-1.5 transition-all active:scale-95 ${
               alreadyInWish
@@ -791,7 +846,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
             }`}
           >
             {alreadyInWish ? <BookmarkCheck size={15} /> : <BookmarkPlus size={15} />}
-            <span>{alreadyInWish ? '已在清单' : '想吃'}</span>
+            <span>{alreadyInWish ? '再添想吃' : '想吃'}</span>
           </button>
 
           <button

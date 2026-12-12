@@ -72,11 +72,25 @@ export function initV34SchemaNode(
   ensureColumn('entries', 'change_seq', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('entries', 'trashed_at', 'INTEGER');
   ensureColumn('entries', 'purge_after', 'INTEGER');
+  ensureColumn('entries', 'shop_city', 'TEXT');
+  ensureColumn('entries', 'eaten_time', 'TEXT');
+  ensureColumn('entries', 'portion_size', 'TEXT');
+  ensureColumn('entries', 'next_order_reminder', 'TEXT');
+  ensureColumn('entries', 'reminder_scope', 'TEXT');
+  ensureColumn('entries', 'custom_shop_key', 'TEXT');
 
   ensureColumn('wishes', 'server_version', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('wishes', 'change_seq', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('wishes', 'trashed_at', 'INTEGER');
   ensureColumn('wishes', 'purge_after', 'INTEGER');
+  ensureColumn('wishes', 'city', 'TEXT');
+  ensureColumn('wishes', 'recommend_reason', 'TEXT');
+  ensureColumn('wishes', 'ref_cost', 'REAL');
+  ensureColumn('wishes', 'ref_open_time', 'TEXT');
+  ensureColumn('wishes', 'info_updated_at', 'INTEGER');
+  ensureColumn('wishes', 'completion_type', "TEXT NOT NULL DEFAULT 'pending'");
+  ensureColumn('wishes', 'link_status', "TEXT NOT NULL DEFAULT 'none'");
+  ensureColumn('wishes', 'actual_noodle_name', 'TEXT');
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_entries_change_seq ON entries(user_id, change_seq);
@@ -433,6 +447,13 @@ export function rowToEntryNode(r: Record<string, unknown>) {
     shopAddress: r.shop_address ? String(r.shop_address) : undefined,
     shopLat: r.shop_lat !== null && r.shop_lat !== undefined ? Number(r.shop_lat) : undefined,
     shopLng: r.shop_lng !== null && r.shop_lng !== undefined ? Number(r.shop_lng) : undefined,
+    shopCity: r.shop_city ? String(r.shop_city) : undefined,
+    eatenTime: r.eaten_time ? String(r.eaten_time) : undefined,
+    portionSize: r.portion_size ? String(r.portion_size) : undefined,
+    nextOrderReminder: r.next_order_reminder ? String(r.next_order_reminder) : undefined,
+    reminderScope:
+      r.reminder_scope === 'shop' || r.reminder_scope === 'dish' ? r.reminder_scope : undefined,
+    customShopKey: r.custom_shop_key ? String(r.custom_shop_key) : undefined,
     isPublicReview: Number(r.is_public_review ?? 0) === 1,
     serverVersion: Number(r.server_version ?? 1),
     changeSeq: Number(r.change_seq ?? 0),
@@ -457,6 +478,29 @@ export function rowToWishNode(r: Record<string, unknown>) {
     tel: r.tel ? String(r.tel) : undefined,
     lat: r.lat !== null && r.lat !== undefined ? Number(r.lat) : undefined,
     lng: r.lng !== null && r.lng !== undefined ? Number(r.lng) : undefined,
+    city: r.city ? String(r.city) : undefined,
+    recommendReason: r.recommend_reason ? String(r.recommend_reason) : undefined,
+    refCost: r.ref_cost !== null && r.ref_cost !== undefined ? Number(r.ref_cost) : undefined,
+    refOpenTime: r.ref_open_time ? String(r.ref_open_time) : undefined,
+    infoUpdatedAt:
+      r.info_updated_at !== null && r.info_updated_at !== undefined
+        ? Number(r.info_updated_at)
+        : undefined,
+    completionType:
+      r.completion_type === 'manual' || r.completion_type === 'checkin'
+        ? r.completion_type
+        : Number(r.visited) === 1
+          ? r.linked_entry_id
+            ? 'checkin'
+            : 'manual'
+          : 'pending',
+    linkStatus:
+      r.link_status === 'linked' || r.link_status === 'entry_removed'
+        ? r.link_status
+        : r.linked_entry_id
+          ? 'linked'
+          : 'none',
+    actualNoodleName: r.actual_noodle_name ? String(r.actual_noodle_name) : undefined,
     visited: Number(r.visited) === 1,
     linkedEntryId: r.linked_entry_id ? String(r.linked_entry_id) : undefined,
     serverVersion: Number(r.server_version ?? 1),
@@ -492,7 +536,7 @@ export function processSyncV2Node(
     const seq = allocateNextSeqNode(db, user.id);
     db.prepare(
       `UPDATE entries SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-       note = '', photos_json = '[]', is_public_review = 0,
+       note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
        server_version = ?, change_seq = ?, updated_at = ? WHERE user_id = ? AND id = ?`
     ).run(now, (e.server_version ?? 1) + 1, seq, now, user.id, e.id);
     revokeContributionNode(db, uploadsDir, user.id, e.id);
@@ -607,10 +651,11 @@ export function processSyncV2Node(
             id, user_id, noodle_name, shop_name, is_homemade, category,
             overall_score, sub_scores_json, revisit, stamp, tags_json,
             price, eaten_at, weather, companion, note, photos_json,
-            use_film_filter, poi_id, shop_address, shop_lat, shop_lng, is_public_review,
-            server_version, change_seq, trashed_at, purge_after,
+            use_film_filter, poi_id, shop_address, shop_lat, shop_lng,
+            shop_city, eaten_time, portion_size, next_order_reminder, reminder_scope, custom_shop_key,
+            is_public_review, server_version, change_seq, trashed_at, purge_after,
             created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             noodle_name = excluded.noodle_name, shop_name = excluded.shop_name,
             is_homemade = excluded.is_homemade, category = excluded.category,
@@ -620,6 +665,9 @@ export function processSyncV2Node(
             companion = excluded.companion, note = excluded.note, photos_json = excluded.photos_json,
             use_film_filter = excluded.use_film_filter, poi_id = excluded.poi_id,
             shop_address = excluded.shop_address, shop_lat = excluded.shop_lat, shop_lng = excluded.shop_lng,
+            shop_city = excluded.shop_city, eaten_time = excluded.eaten_time,
+            portion_size = excluded.portion_size, next_order_reminder = excluded.next_order_reminder,
+            reminder_scope = excluded.reminder_scope, custom_shop_key = excluded.custom_shop_key,
             server_version = excluded.server_version, change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at, purge_after = excluded.purge_after,
             updated_at = excluded.updated_at, deleted_at = NULL`
@@ -646,6 +694,12 @@ export function processSyncV2Node(
           item.shopAddress ? String(item.shopAddress) : null,
           typeof item.shopLat === 'number' ? item.shopLat : null,
           typeof item.shopLng === 'number' ? item.shopLng : null,
+          item.shopCity ? String(item.shopCity) : null,
+          item.eatenTime ? String(item.eatenTime) : null,
+          item.portionSize ? String(item.portionSize) : null,
+          item.nextOrderReminder ? String(item.nextOrderReminder) : null,
+          item.reminderScope ? String(item.reminderScope) : null,
+          item.customShopKey ? String(item.customShopKey) : null,
           nextVer,
           seq,
           typeof item.trashedAt === 'number' ? item.trashedAt : null,
@@ -681,7 +735,7 @@ export function processSyncV2Node(
         if (existing) {
           db.prepare(
             `UPDATE entries SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-             note = '', photos_json = '[]', is_public_review = 0,
+             note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
              server_version = ?, change_seq = ?, updated_at = ? WHERE user_id = ? AND id = ?`
           ).run(now, nextVer, seq, now, user.id, op.entityId);
         } else {
@@ -764,15 +818,22 @@ export function processSyncV2Node(
           `INSERT INTO wishes (
             id, user_id, shop_name, recommended_noodle, area, source,
             memo, poi_id, address, tel, lat, lng,
+            city, recommend_reason, ref_cost, ref_open_time, info_updated_at,
+            completion_type, link_status, actual_noodle_name,
             visited, linked_entry_id, server_version, change_seq,
             trashed_at, purge_after, created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             shop_name = excluded.shop_name, recommended_noodle = excluded.recommended_noodle,
             area = excluded.area, source = excluded.source, memo = excluded.memo,
             poi_id = excluded.poi_id, address = excluded.address, tel = excluded.tel,
-            lat = excluded.lat, lng = excluded.lng, visited = excluded.visited,
-            linked_entry_id = excluded.linked_entry_id,
+            lat = excluded.lat, lng = excluded.lng,
+            city = excluded.city, recommend_reason = excluded.recommend_reason,
+            ref_cost = excluded.ref_cost, ref_open_time = excluded.ref_open_time,
+            info_updated_at = excluded.info_updated_at,
+            completion_type = excluded.completion_type, link_status = excluded.link_status,
+            actual_noodle_name = excluded.actual_noodle_name,
+            visited = excluded.visited, linked_entry_id = excluded.linked_entry_id,
             server_version = excluded.server_version, change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at, purge_after = excluded.purge_after,
             updated_at = excluded.updated_at, deleted_at = NULL`
@@ -789,6 +850,14 @@ export function processSyncV2Node(
           w.tel ? String(w.tel) : null,
           typeof w.lat === 'number' ? w.lat : null,
           typeof w.lng === 'number' ? w.lng : null,
+          w.city ? String(w.city) : null,
+          w.recommendReason ? String(w.recommendReason) : null,
+          typeof w.refCost === 'number' ? w.refCost : null,
+          w.refOpenTime ? String(w.refOpenTime) : null,
+          typeof w.infoUpdatedAt === 'number' ? w.infoUpdatedAt : null,
+          String(w.completionType ?? (w.visited ? (w.linkedEntryId ? 'checkin' : 'manual') : 'pending')),
+          String(w.linkStatus ?? (w.linkedEntryId ? 'linked' : 'none')),
+          w.actualNoodleName ? String(w.actualNoodleName) : null,
           w.visited ? 1 : 0,
           w.linkedEntryId ? String(w.linkedEntryId) : null,
           nextVer,

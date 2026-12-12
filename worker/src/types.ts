@@ -52,6 +52,12 @@ export interface SyncEntryPayload {
   shopAddress?: string;
   shopLat?: number;
   shopLng?: number;
+  shopCity?: string;
+  eatenTime?: string;
+  portionSize?: string;
+  nextOrderReminder?: string;
+  reminderScope?: 'shop' | 'dish';
+  customShopKey?: string;
   isPublicReview?: boolean;
   serverVersion?: number;
   changeSeq?: number;
@@ -74,6 +80,14 @@ export interface SyncWishPayload {
   tel?: string;
   lat?: number;
   lng?: number;
+  city?: string;
+  recommendReason?: string;
+  refCost?: number;
+  refOpenTime?: string;
+  infoUpdatedAt?: number;
+  completionType?: 'pending' | 'manual' | 'checkin';
+  linkStatus?: 'none' | 'linked' | 'entry_removed';
+  actualNoodleName?: string;
   visited: boolean;
   linkedEntryId?: string;
   serverVersion?: number;

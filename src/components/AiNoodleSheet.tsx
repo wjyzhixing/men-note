@@ -26,6 +26,7 @@ import type {
   NearbyPlace,
   NoodleEntry,
   ResolvedLocation,
+  WishDraftPrefill,
   WishItem,
 } from '../types/noodle';
 import { apiRegeoLocation } from '../services/api';
@@ -59,7 +60,7 @@ interface AiNoodleSheetProps {
   onClose: () => void;
   onSelectPlace: (place: NearbyPlace) => void;
   onRatePlace: (place: NearbyPlace) => void;
-  onAddWishFromPlace: (place: NearbyPlace) => Promise<void>;
+  onOpenWishEditor: (prefill: WishDraftPrefill) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -159,7 +160,7 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
   onClose,
   onSelectPlace,
   onRatePlace,
-  onAddWishFromPlace,
+  onOpenWishEditor,
   onShowToast,
 }) => {
   const cachedAiRef = useRef(loadCachedAiSession());
@@ -179,7 +180,6 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
   const [lastSubmittedQuery, setLastSubmittedQuery] = useState(cachedAi?.query ?? '');
   const [shownPoiIds, setShownPoiIds] = useState<string[]>(cachedAi?.shownPoiIds ?? []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [addingWishId, setAddingWishId] = useState<string | null>(null);
   const [activeConstraints, setActiveConstraints] = useState<AiConstraint[]>(
     cachedAi?.result?.constraints ?? []
   );
@@ -420,14 +420,24 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
     }
   };
 
-  const handleAddWish = async (place: NearbyPlace) => {
-    if (addingWishId) return;
-    setAddingWishId(place.id);
-    try {
-      await onAddWishFromPlace(place);
-    } finally {
-      setAddingWishId(null);
-    }
+  const handleAddWish = (pick: AiRecommendationPick) => {
+    const place = pick.place;
+    onOpenWishEditor({
+      shopName: place.title,
+      recommendedNoodle: pick.suggestedDish,
+      recommendReason: pick.reason,
+      source: 'AI 选面推荐',
+      city: place.city,
+      area: place.district || place.amap?.businessArea,
+      poiId: place.id,
+      address: place.address,
+      tel: place.tel,
+      lat: place.location.lat,
+      lng: place.location.lng,
+      refCost: place.amap?.cost ?? place.baidu?.cost ?? undefined,
+      refOpenTime: place.amap?.openTimeWeek || place.amap?.openTime || place.baidu?.openTime,
+      infoUpdatedAt: Date.now(),
+    });
   };
 
   if (!open) return null;
@@ -903,8 +913,7 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
 
                       <button
                         type="button"
-                        disabled={inWish || addingWishId === place.id}
-                        onClick={() => handleAddWish(place)}
+                        onClick={() => handleAddWish(pick)}
                         className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 active:scale-95 ${
                           inWish
                             ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
@@ -912,7 +921,7 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
                         }`}
                       >
                         {inWish ? <BookmarkCheck size={11} /> : <BookmarkPlus size={11} />}
-                        <span>{inWish ? '已收' : '想吃'}</span>
+                        <span>{inWish ? '加一碗' : '想吃'}</span>
                       </button>
                     </div>
 

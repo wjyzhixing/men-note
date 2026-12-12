@@ -69,12 +69,15 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-worker',
-    protocolVersion: '3.4',
+    protocolVersion: '3.5',
     capabilities: {
       syncV2: true,
       contributions: true,
       trash: true,
       strictAi: true,
+      footprints: true,
+      smartWish: true,
+      shopArchive: true,
     },
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),

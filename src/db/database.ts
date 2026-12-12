@@ -5,6 +5,7 @@ import type {
   CloudSession,
   NoodleEntry,
   PublicContribution,
+  ShopPrefRecord,
   SyncConflictItem,
   SyncV2Op,
   WishItem,
@@ -117,6 +118,7 @@ class MenNoteDatabase extends Dexie {
   conflicts!: Table<SyncConflictItem, string>;
   drafts!: Table<DraftRecord, string>;
   stagingBatches!: Table<BackupStagingBatch, string>;
+  shopPrefs!: Table<ShopPrefRecord, string>;
   meta!: Table<MetaRecord, string>;
 
   constructor(name = 'MenNoteDB') {
@@ -269,6 +271,39 @@ class MenNoteDatabase extends Dexie {
         await tx.table('entries').clear();
         await tx.table('wishes').clear();
       });
+    this.version(5)
+      .stores({
+        entries: 'id, eatenAt, category, overallScore, revisit, poiId, createdAt, updatedAt',
+        wishes: 'id, visited, poiId, createdAt, updatedAt',
+        spaceEntries:
+          'storageKey, spaceId, id, [spaceId+id], [spaceId+eatenAt], [spaceId+trashedAt], createdAt, updatedAt',
+        spaceWishes:
+          'storageKey, spaceId, id, [spaceId+id], [spaceId+visited], [spaceId+trashedAt], createdAt, updatedAt',
+        contributions: 'storageKey, spaceId, entryId, poiId, revokedAt',
+        syncOps: 'opId, spaceId, entityType, entityId, createdAt',
+        conflicts: 'id, spaceId, entityType, entityId, createdAt',
+        drafts: 'spaceId',
+        stagingBatches: 'id, spaceId, createdAt',
+        shopPrefs: 'storageKey, spaceId, shopKey',
+        meta: 'key',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('spaceWishes')
+          .toCollection()
+          .modify((wish: WishItem) => {
+            if (!wish.completionType) {
+              wish.completionType = wish.visited
+                ? wish.linkedEntryId
+                  ? 'checkin'
+                  : 'manual'
+                : 'pending';
+            }
+            if (!wish.linkStatus) {
+              wish.linkStatus = wish.linkedEntryId ? 'linked' : 'none';
+            }
+          });
+      });
   }
 }
 
@@ -331,19 +366,20 @@ export async function getAllEntriesRaw(spaceId = activeSpaceId): Promise<NoodleE
 
 export async function saveEntry(
   entry: NoodleEntry,
-  options?: { markDirty?: boolean; spaceId?: string }
+  options?: { markDirty?: boolean; spaceId?: string; linkWishId?: string }
 ): Promise<NoodleEntry> {
   const spaceId = options?.spaceId ?? activeSpaceId;
   const markDirty = options?.markDirty ?? true;
   const storageKey = makeStorageKey(spaceId, entry.id);
 
-  return db.transaction('rw', [db.spaceEntries, db.syncOps], async () => {
+  return db.transaction('rw', [db.spaceEntries, db.spaceWishes, db.syncOps], async () => {
     const existing = await db.spaceEntries.get(storageKey);
     const nextLocalRev =
       !entry.isSample && markDirty
         ? Math.max(existing?.localRev ?? 0, entry.localRev ?? 0) + 1
         : entry.localRev ?? existing?.localRev ?? 0;
     const baseVersion = entry.serverVersion ?? existing?.serverVersion ?? 0;
+    const now = Date.now();
 
     const toStore: NoodleEntry = {
       ...entry,
@@ -356,7 +392,7 @@ export async function saveEntry(
       trashedAt: entry.trashedAt ?? null,
       purgeAfter: entry.purgeAfter ?? null,
       deletedAt: entry.deletedAt ?? null,
-      updatedAt: entry.updatedAt || Date.now(),
+      updatedAt: entry.updatedAt || now,
       dirty: entry.isSample ? false : markDirty,
     };
 
@@ -380,8 +416,104 @@ export async function saveEntry(
         action: 'upsert',
         baseVersion,
         localRev: nextLocalRev,
-        createdAt: Date.now(),
+        createdAt: now,
       });
+    }
+
+    // F2 AC16: If user rebound an edited entry to a different branch or homemade, mark previously linked wishes as entry_removed
+    if (
+      existing &&
+      !toStore.isSample &&
+      (toStore.isHomemade ||
+        (existing.poiId && toStore.poiId && existing.poiId !== toStore.poiId))
+    ) {
+      const linkedWishes = await db.spaceWishes
+        .where('spaceId')
+        .equals(spaceId)
+        .filter(
+          (w) =>
+            !w.deletedAt &&
+            !w.trashedAt &&
+            w.linkedEntryId === toStore.id &&
+            w.linkStatus !== 'entry_removed'
+        )
+        .toArray();
+      for (const w of linkedWishes) {
+        const wRev = (w.localRev ?? 0) + 1;
+        await db.spaceWishes.put({
+          ...w,
+          linkStatus: 'entry_removed',
+          localRev: wRev,
+          updatedAt: now,
+          dirty: !w.isSample,
+        });
+        if (!w.isSample && isUserSpace(spaceId)) {
+          await db.syncOps.put({
+            opId: makeOpId(),
+            spaceId,
+            entityType: 'wish',
+            entityId: w.id,
+            action: 'upsert',
+            baseVersion: w.serverVersion ?? 0,
+            localRev: wRev,
+            createdAt: now,
+          });
+        }
+      }
+    }
+
+    // F2 AC16: Atomic wish check-in linking inside the same IndexedDB transaction (idempotent!)
+    if (options?.linkWishId && !toStore.isSample) {
+      const wishKey = makeStorageKey(spaceId, options.linkWishId);
+      const targetWish = await db.spaceWishes.get(wishKey);
+      if (targetWish && !targetWish.deletedAt && !targetWish.trashedAt) {
+        const alreadyLinkedSame =
+          targetWish.visited &&
+          targetWish.completionType === 'checkin' &&
+          targetWish.linkedEntryId === toStore.id &&
+          targetWish.linkStatus === 'linked' &&
+          targetWish.actualNoodleName === toStore.noodleName;
+
+        if (!alreadyLinkedSame) {
+          const wRev = (targetWish.localRev ?? 0) + 1;
+          await db.spaceWishes.put({
+            ...targetWish,
+            visited: true,
+            completionType: 'checkin',
+            linkStatus: 'linked',
+            linkedEntryId: toStore.id,
+            actualNoodleName: toStore.noodleName,
+            localRev: wRev,
+            updatedAt: now,
+            dirty: !targetWish.isSample && markDirty,
+          });
+          if (!targetWish.isSample && markDirty && isUserSpace(spaceId)) {
+            const existingWishOps = await db.syncOps
+              .where('spaceId')
+              .equals(spaceId)
+              .filter(
+                (o) =>
+                  o.entityType === 'wish' &&
+                  o.entityId === targetWish.id &&
+                  o.action === 'upsert'
+              )
+              .toArray();
+            if (existingWishOps.length > 0) {
+              await db.syncOps.bulkDelete(existingWishOps.map((o) => o.opId));
+            }
+            await db.syncOps.put({
+              opId: makeOpId(),
+              spaceId,
+              entityType: 'wish',
+              entityId: targetWish.id,
+              action: 'upsert',
+              baseVersion: targetWish.serverVersion ?? 0,
+              localRev: wRev,
+              createdAt: now,
+            });
+          }
+        }
+      }
     }
 
     return toStore;
@@ -393,75 +525,114 @@ export async function trashEntry(
   spaceId = activeSpaceId
 ): Promise<{ trashed: boolean; entry?: NoodleEntry }> {
   const storageKey = makeStorageKey(spaceId, id);
-  return db.transaction('rw', [db.spaceEntries, db.syncOps, db.contributions], async () => {
-    const existing = await db.spaceEntries.get(storageKey);
-    if (!existing || existing.deletedAt) return { trashed: false };
+  return db.transaction(
+    'rw',
+    [db.spaceEntries, db.spaceWishes, db.syncOps, db.contributions],
+    async () => {
+      const existing = await db.spaceEntries.get(storageKey);
+      if (!existing || existing.deletedAt) return { trashed: false };
 
-    if (existing.isSample) {
-      await db.spaceEntries.delete(storageKey);
-      return { trashed: true, entry: existing };
-    }
+      if (existing.isSample) {
+        await db.spaceEntries.delete(storageKey);
+        return { trashed: true, entry: existing };
+      }
 
-    const now = Date.now();
-    const nextLocalRev = (existing.localRev ?? 0) + 1;
-    const baseVersion = existing.serverVersion ?? 0;
-    const updated: NoodleEntry = {
-      ...existing,
-      trashedAt: now,
-      purgeAfter: now + TRASH_RETENTION_MS,
-      updatedAt: now,
-      localRev: nextLocalRev,
-      dirty: true,
-    };
-    await db.spaceEntries.put(updated);
-
-    // R5: Mark any local public contribution as pending revoke immediately
-    const contribKey = makeStorageKey(spaceId, id);
-    const contrib = await db.contributions.get(contribKey);
-    if (contrib && !contrib.revokedAt) {
-      await db.contributions.put({
-        ...contrib,
-        pendingRevoke: true,
+      const now = Date.now();
+      const nextLocalRev = (existing.localRev ?? 0) + 1;
+      const baseVersion = existing.serverVersion ?? 0;
+      const updated: NoodleEntry = {
+        ...existing,
+        trashedAt: now,
+        purgeAfter: now + TRASH_RETENTION_MS,
         updatedAt: now,
-      });
-    }
+        localRev: nextLocalRev,
+        dirty: true,
+      };
+      await db.spaceEntries.put(updated);
 
-    if (isUserSpace(spaceId)) {
-      const priorOps = await db.syncOps
+      // F2 AC16: Keep wish completion history intact, marking linked entry as removed
+      const linkedWishes = await db.spaceWishes
         .where('spaceId')
         .equals(spaceId)
-        .filter((o) => o.entityType === 'entry' && o.entityId === id)
+        .filter(
+          (w) =>
+            !w.deletedAt &&
+            !w.trashedAt &&
+            w.linkedEntryId === id &&
+            w.linkStatus !== 'entry_removed'
+        )
         .toArray();
-      if (priorOps.length > 0) {
-        await db.syncOps.bulkDelete(priorOps.map((o) => o.opId));
+      for (const w of linkedWishes) {
+        const wRev = (w.localRev ?? 0) + 1;
+        await db.spaceWishes.put({
+          ...w,
+          linkStatus: 'entry_removed',
+          localRev: wRev,
+          updatedAt: now,
+          dirty: !w.isSample,
+        });
+        if (!w.isSample && isUserSpace(spaceId)) {
+          await db.syncOps.put({
+            opId: makeOpId(),
+            spaceId,
+            entityType: 'wish',
+            entityId: w.id,
+            action: 'upsert',
+            baseVersion: w.serverVersion ?? 0,
+            localRev: wRev,
+            createdAt: now,
+          });
+        }
       }
-      await db.syncOps.put({
-        opId: makeOpId(),
-        spaceId,
-        entityType: 'entry',
-        entityId: id,
-        action: 'trash',
-        baseVersion,
-        localRev: nextLocalRev,
-        payload: { trashedAt: now, purgeAfter: now + TRASH_RETENTION_MS },
-        createdAt: now,
-      });
+
+      // R5: Mark any local public contribution as pending revoke immediately
+      const contribKey = makeStorageKey(spaceId, id);
+      const contrib = await db.contributions.get(contribKey);
       if (contrib && !contrib.revokedAt) {
+        await db.contributions.put({
+          ...contrib,
+          pendingRevoke: true,
+          updatedAt: now,
+        });
+      }
+
+      if (isUserSpace(spaceId)) {
+        const priorOps = await db.syncOps
+          .where('spaceId')
+          .equals(spaceId)
+          .filter((o) => o.entityType === 'entry' && o.entityId === id)
+          .toArray();
+        if (priorOps.length > 0) {
+          await db.syncOps.bulkDelete(priorOps.map((o) => o.opId));
+        }
         await db.syncOps.put({
           opId: makeOpId(),
           spaceId,
-          entityType: 'contribution',
+          entityType: 'entry',
           entityId: id,
-          action: 'revoke',
-          baseVersion: 0,
+          action: 'trash',
+          baseVersion,
           localRev: nextLocalRev,
+          payload: { trashedAt: now, purgeAfter: now + TRASH_RETENTION_MS },
           createdAt: now,
         });
+        if (contrib && !contrib.revokedAt) {
+          await db.syncOps.put({
+            opId: makeOpId(),
+            spaceId,
+            entityType: 'contribution',
+            entityId: id,
+            action: 'revoke',
+            baseVersion: 0,
+            localRev: nextLocalRev,
+            createdAt: now,
+          });
+        }
       }
-    }
 
-    return { trashed: true, entry: updated };
-  });
+      return { trashed: true, entry: updated };
+    }
+  );
 }
 
 export async function restoreEntry(
@@ -469,7 +640,7 @@ export async function restoreEntry(
   spaceId = activeSpaceId
 ): Promise<NoodleEntry | null> {
   const storageKey = makeStorageKey(spaceId, id);
-  return db.transaction('rw', [db.spaceEntries, db.syncOps], async () => {
+  return db.transaction('rw', [db.spaceEntries, db.spaceWishes, db.syncOps], async () => {
     const existing = await db.spaceEntries.get(storageKey);
     if (!existing || existing.deletedAt) return null;
 
@@ -486,6 +657,43 @@ export async function restoreEntry(
       dirty: true,
     };
     await db.spaceEntries.put(restored);
+
+    // F2 AC16: Auto-relink wish ONLY if it wasn't manually reverted or relinked to another entry
+    const removableWishes = await db.spaceWishes
+      .where('spaceId')
+      .equals(spaceId)
+      .filter(
+        (w) =>
+          !w.deletedAt &&
+          !w.trashedAt &&
+          w.visited &&
+          w.completionType === 'checkin' &&
+          w.linkedEntryId === id &&
+          w.linkStatus === 'entry_removed'
+      )
+      .toArray();
+    for (const w of removableWishes) {
+      const wRev = (w.localRev ?? 0) + 1;
+      await db.spaceWishes.put({
+        ...w,
+        linkStatus: 'linked',
+        localRev: wRev,
+        updatedAt: now,
+        dirty: !w.isSample,
+      });
+      if (!w.isSample && isUserSpace(spaceId)) {
+        await db.syncOps.put({
+          opId: makeOpId(),
+          spaceId,
+          entityType: 'wish',
+          entityId: w.id,
+          action: 'upsert',
+          baseVersion: w.serverVersion ?? 0,
+          localRev: wRev,
+          createdAt: now,
+        });
+      }
+    }
 
     if (isUserSpace(spaceId)) {
       const priorOps = await db.syncOps
@@ -513,61 +721,101 @@ export async function restoreEntry(
 
 export async function purgeEntry(id: string, spaceId = activeSpaceId): Promise<void> {
   const storageKey = makeStorageKey(spaceId, id);
-  await db.transaction('rw', [db.spaceEntries, db.syncOps, db.contributions, db.conflicts], async () => {
-    const existing = await db.spaceEntries.get(storageKey);
-    const now = Date.now();
+  await db.transaction(
+    'rw',
+    [db.spaceEntries, db.spaceWishes, db.syncOps, db.contributions, db.conflicts],
+    async () => {
+      const existing = await db.spaceEntries.get(storageKey);
+      const now = Date.now();
 
-    if (!existing || existing.isSample || !isUserSpace(spaceId)) {
-      await db.spaceEntries.delete(storageKey);
+      // F2 AC16: Keep wish completion history intact with linkStatus='entry_removed'
+      const linkedWishes = await db.spaceWishes
+        .where('spaceId')
+        .equals(spaceId)
+        .filter(
+          (w) =>
+            !w.deletedAt &&
+            !w.trashedAt &&
+            w.linkedEntryId === id &&
+            w.linkStatus !== 'entry_removed'
+        )
+        .toArray();
+      for (const w of linkedWishes) {
+        const wRev = (w.localRev ?? 0) + 1;
+        await db.spaceWishes.put({
+          ...w,
+          linkStatus: 'entry_removed',
+          localRev: wRev,
+          updatedAt: now,
+          dirty: !w.isSample,
+        });
+        if (!w.isSample && isUserSpace(spaceId)) {
+          await db.syncOps.put({
+            opId: makeOpId(),
+            spaceId,
+            entityType: 'wish',
+            entityId: w.id,
+            action: 'upsert',
+            baseVersion: w.serverVersion ?? 0,
+            localRev: wRev,
+            createdAt: now,
+          });
+        }
+      }
+
+      if (!existing || existing.isSample || !isUserSpace(spaceId)) {
+        await db.spaceEntries.delete(storageKey);
+        await db.contributions.delete(storageKey);
+        return;
+      }
+
+      const nextLocalRev = (existing.localRev ?? 0) + 1;
+      const baseVersion = existing.serverVersion ?? 0;
+
+      // Keep minimal local tombstone until server confirms purge (blocks resurrection)
+      await db.spaceEntries.put({
+        ...existing,
+        note: '',
+        nextOrderReminder: undefined,
+        photos: [],
+        trashedAt: null,
+        purgeAfter: null,
+        deletedAt: now,
+        updatedAt: now,
+        localRev: nextLocalRev,
+        dirty: true,
+      });
       await db.contributions.delete(storageKey);
-      return;
+
+      const priorOps = await db.syncOps
+        .where('spaceId')
+        .equals(spaceId)
+        .filter((o) => o.entityType === 'entry' && o.entityId === id)
+        .toArray();
+      if (priorOps.length > 0) {
+        await db.syncOps.bulkDelete(priorOps.map((o) => o.opId));
+      }
+      await db.syncOps.put({
+        opId: makeOpId(),
+        spaceId,
+        entityType: 'entry',
+        entityId: id,
+        action: 'purge',
+        baseVersion,
+        localRev: nextLocalRev,
+        createdAt: now,
+      });
+
+      const relatedConflicts = await db.conflicts
+        .where('spaceId')
+        .equals(spaceId)
+        .filter((c) => c.entityType === 'entry' && c.entityId === id)
+        .toArray();
+      if (relatedConflicts.length > 0) {
+        await db.conflicts.bulkDelete(relatedConflicts.map((c) => c.id));
+      }
     }
-
-    const nextLocalRev = (existing.localRev ?? 0) + 1;
-    const baseVersion = existing.serverVersion ?? 0;
-
-    // Keep minimal local tombstone until server confirms purge (blocks resurrection)
-    await db.spaceEntries.put({
-      ...existing,
-      note: '',
-      photos: [],
-      trashedAt: null,
-      purgeAfter: null,
-      deletedAt: now,
-      updatedAt: now,
-      localRev: nextLocalRev,
-      dirty: true,
-    });
-    await db.contributions.delete(storageKey);
-
-    const priorOps = await db.syncOps
-      .where('spaceId')
-      .equals(spaceId)
-      .filter((o) => o.entityType === 'entry' && o.entityId === id)
-      .toArray();
-    if (priorOps.length > 0) {
-      await db.syncOps.bulkDelete(priorOps.map((o) => o.opId));
-    }
-    await db.syncOps.put({
-      opId: makeOpId(),
-      spaceId,
-      entityType: 'entry',
-      entityId: id,
-      action: 'purge',
-      baseVersion,
-      localRev: nextLocalRev,
-      createdAt: now,
-    });
-
-    const relatedConflicts = await db.conflicts
-      .where('spaceId')
-      .equals(spaceId)
-      .filter((c) => c.entityType === 'entry' && c.entityId === id)
-      .toArray();
-    if (relatedConflicts.length > 0) {
-      await db.conflicts.bulkDelete(relatedConflicts.map((c) => c.id));
-    }
-  });
+  );
 }
 
 // Legacy alias kept for compatibility (routes to soft trash)
@@ -617,6 +865,10 @@ export async function saveWish(
       ...item,
       spaceId,
       storageKey,
+      completionType:
+        item.completionType ??
+        (item.visited ? (item.linkedEntryId ? 'checkin' : 'manual') : 'pending'),
+      linkStatus: item.linkStatus ?? (item.linkedEntryId ? 'linked' : 'none'),
       serverVersion: baseVersion,
       localRev: nextLocalRev,
       changeSeq: item.changeSeq ?? existing?.changeSeq ?? 0,
@@ -796,6 +1048,356 @@ export async function deleteWish(id: string): Promise<void> {
   await trashWish(id);
 }
 
+// --- v3.5 F2 Wish Lifecycle Actions (AC16) ---
+export async function unlinkWishFromEntry(
+  wishId: string,
+  spaceId = activeSpaceId
+): Promise<WishItem | null> {
+  const existing = await db.spaceWishes.get(makeStorageKey(spaceId, wishId));
+  if (!existing || existing.deletedAt || existing.trashedAt) return null;
+  return saveWish(
+    {
+      ...existing,
+      visited: false,
+      completionType: 'pending',
+      linkStatus: 'none',
+      linkedEntryId: undefined,
+      actualNoodleName: undefined,
+      updatedAt: Date.now(),
+    },
+    { markDirty: true, spaceId }
+  );
+}
+
+export async function toggleWishManualComplete(
+  wishId: string,
+  spaceId = activeSpaceId
+): Promise<WishItem | null> {
+  const existing = await db.spaceWishes.get(makeStorageKey(spaceId, wishId));
+  if (!existing || existing.deletedAt || existing.trashedAt) return null;
+  const becomingVisited = !existing.visited;
+  return saveWish(
+    {
+      ...existing,
+      visited: becomingVisited,
+      completionType: becomingVisited ? 'manual' : 'pending',
+      linkStatus: 'none',
+      linkedEntryId: undefined,
+      actualNoodleName: becomingVisited ? existing.actualNoodleName : undefined,
+      updatedAt: Date.now(),
+    },
+    { markDirty: true, spaceId }
+  );
+}
+
+export async function relinkWishToEntry(
+  wishId: string,
+  entry: NoodleEntry,
+  spaceId = activeSpaceId
+): Promise<WishItem | null> {
+  const existing = await db.spaceWishes.get(makeStorageKey(spaceId, wishId));
+  if (!existing || existing.deletedAt || existing.trashedAt) return null;
+  return saveWish(
+    {
+      ...existing,
+      visited: true,
+      completionType: 'checkin',
+      linkStatus: 'linked',
+      linkedEntryId: entry.id,
+      actualNoodleName: entry.noodleName,
+      updatedAt: Date.now(),
+    },
+    { markDirty: true, spaceId }
+  );
+}
+
+// --- v3.5 F3 Shop Preferences (Dish Alias Merge/Undo & Reminder Dismissal) ---
+export async function getSpaceShopPrefs(spaceId = activeSpaceId): Promise<ShopPrefRecord[]> {
+  return db.shopPrefs.where('spaceId').equals(spaceId).toArray();
+}
+
+export async function mergeShopDishAlias(
+  shopKey: string,
+  aliasDishName: string,
+  canonicalDishName: string,
+  spaceId = activeSpaceId
+): Promise<ShopPrefRecord> {
+  const source = aliasDishName.trim();
+  const target = canonicalDishName.trim();
+  const storageKey = makeStorageKey(spaceId, shopKey);
+  return db.transaction('rw', [db.shopPrefs], async () => {
+    const existing = await db.shopPrefs.get(storageKey);
+    const nextAliases: Record<string, string> = { ...(existing?.dishAliases ?? {}) };
+    if (source && target && source !== target) {
+      // Flatten any prior aliases pointing at source -> target
+      for (const [k, v] of Object.entries(nextAliases)) {
+        if (v === source) nextAliases[k] = target;
+      }
+      nextAliases[source] = target;
+      delete nextAliases[target];
+    }
+    const updated: ShopPrefRecord = {
+      storageKey,
+      spaceId,
+      shopKey,
+      dishAliases: nextAliases,
+      dismissedReminderEntryIds: existing?.dismissedReminderEntryIds ?? [],
+      updatedAt: Date.now(),
+    };
+    await db.shopPrefs.put(updated);
+    return updated;
+  });
+}
+
+export async function undoShopDishAlias(
+  shopKey: string,
+  aliasDishName: string,
+  spaceId = activeSpaceId
+): Promise<ShopPrefRecord | null> {
+  const storageKey = makeStorageKey(spaceId, shopKey);
+  return db.transaction('rw', [db.shopPrefs], async () => {
+    const existing = await db.shopPrefs.get(storageKey);
+    if (!existing) return null;
+    const nextAliases = { ...existing.dishAliases };
+    delete nextAliases[aliasDishName];
+    const updated: ShopPrefRecord = {
+      ...existing,
+      dishAliases: nextAliases,
+      updatedAt: Date.now(),
+    };
+    await db.shopPrefs.put(updated);
+    return updated;
+  });
+}
+
+export async function dismissShopReminder(
+  shopKey: string,
+  entryId: string,
+  spaceId = activeSpaceId
+): Promise<ShopPrefRecord> {
+  const storageKey = makeStorageKey(spaceId, shopKey);
+  return db.transaction('rw', [db.shopPrefs], async () => {
+    const existing = await db.shopPrefs.get(storageKey);
+    const dismissed = new Set(existing?.dismissedReminderEntryIds ?? []);
+    dismissed.add(entryId);
+    const updated: ShopPrefRecord = {
+      storageKey,
+      spaceId,
+      shopKey,
+      dishAliases: existing?.dishAliases ?? {},
+      dismissedReminderEntryIds: Array.from(dismissed),
+      updatedAt: Date.now(),
+    };
+    await db.shopPrefs.put(updated);
+    return updated;
+  });
+}
+
+// --- v3.5 F1 Location Backfill + Undo & Branch Split ---
+export interface LocationBindUndoSnapshot {
+  spaceId: string;
+  entries: Array<{
+    id: string;
+    poiId?: string;
+    shopAddress?: string;
+    shopCity?: string;
+    shopLat?: number;
+    shopLng?: number;
+    customShopKey?: string;
+  }>;
+  wishes: Array<{
+    id: string;
+    poiId?: string;
+    address?: string;
+    city?: string;
+    lat?: number;
+    lng?: number;
+  }>;
+}
+
+export async function batchBindLocation(input: {
+  entryIds: string[];
+  wishIds: string[];
+  poiId?: string;
+  address?: string;
+  city?: string;
+  lat: number;
+  lng: number;
+  spaceId?: string;
+}): Promise<LocationBindUndoSnapshot> {
+  const spaceId = input.spaceId ?? activeSpaceId;
+  const now = Date.now();
+  const snapshot: LocationBindUndoSnapshot = { spaceId, entries: [], wishes: [] };
+
+  await db.transaction('rw', [db.spaceEntries, db.spaceWishes, db.syncOps], async () => {
+    for (const id of input.entryIds) {
+      const key = makeStorageKey(spaceId, id);
+      const existing = await db.spaceEntries.get(key);
+      if (!existing || existing.deletedAt || existing.trashedAt || existing.isHomemade) continue;
+      snapshot.entries.push({
+        id,
+        poiId: existing.poiId,
+        shopAddress: existing.shopAddress,
+        shopCity: existing.shopCity,
+        shopLat: existing.shopLat,
+        shopLng: existing.shopLng,
+        customShopKey: existing.customShopKey,
+      });
+      const nextRev = (existing.localRev ?? 0) + 1;
+      await db.spaceEntries.put({
+        ...existing,
+        poiId: input.poiId ?? existing.poiId,
+        shopAddress: input.address ?? existing.shopAddress,
+        shopCity: input.city ?? existing.shopCity,
+        shopLat: input.lat,
+        shopLng: input.lng,
+        customShopKey: undefined,
+        localRev: nextRev,
+        updatedAt: now,
+        dirty: !existing.isSample,
+      });
+      if (!existing.isSample && isUserSpace(spaceId)) {
+        await db.syncOps.put({
+          opId: makeOpId(),
+          spaceId,
+          entityType: 'entry',
+          entityId: id,
+          action: 'upsert',
+          baseVersion: existing.serverVersion ?? 0,
+          localRev: nextRev,
+          createdAt: now,
+        });
+      }
+    }
+
+    for (const id of input.wishIds) {
+      const key = makeStorageKey(spaceId, id);
+      const existing = await db.spaceWishes.get(key);
+      if (!existing || existing.deletedAt || existing.trashedAt) continue;
+      snapshot.wishes.push({
+        id,
+        poiId: existing.poiId,
+        address: existing.address,
+        city: existing.city,
+        lat: existing.lat,
+        lng: existing.lng,
+      });
+      const nextRev = (existing.localRev ?? 0) + 1;
+      await db.spaceWishes.put({
+        ...existing,
+        poiId: input.poiId ?? existing.poiId,
+        address: input.address ?? existing.address,
+        city: input.city ?? existing.city,
+        lat: input.lat,
+        lng: input.lng,
+        localRev: nextRev,
+        updatedAt: now,
+        dirty: !existing.isSample,
+      });
+      if (!existing.isSample && isUserSpace(spaceId)) {
+        await db.syncOps.put({
+          opId: makeOpId(),
+          spaceId,
+          entityType: 'wish',
+          entityId: id,
+          action: 'upsert',
+          baseVersion: existing.serverVersion ?? 0,
+          localRev: nextRev,
+          createdAt: now,
+        });
+      }
+    }
+  });
+
+  return snapshot;
+}
+
+export async function undoLocationBind(snapshot: LocationBindUndoSnapshot): Promise<void> {
+  const { spaceId } = snapshot;
+  const now = Date.now();
+  await db.transaction('rw', [db.spaceEntries, db.spaceWishes, db.syncOps], async () => {
+    for (const prev of snapshot.entries) {
+      const key = makeStorageKey(spaceId, prev.id);
+      const cur = await db.spaceEntries.get(key);
+      if (!cur || cur.deletedAt) continue;
+      const nextRev = (cur.localRev ?? 0) + 1;
+      await db.spaceEntries.put({
+        ...cur,
+        poiId: prev.poiId,
+        shopAddress: prev.shopAddress,
+        shopCity: prev.shopCity,
+        shopLat: prev.shopLat,
+        shopLng: prev.shopLng,
+        customShopKey: prev.customShopKey,
+        localRev: nextRev,
+        updatedAt: now,
+        dirty: !cur.isSample,
+      });
+      if (!cur.isSample && isUserSpace(spaceId)) {
+        await db.syncOps.put({
+          opId: makeOpId(),
+          spaceId,
+          entityType: 'entry',
+          entityId: prev.id,
+          action: 'upsert',
+          baseVersion: cur.serverVersion ?? 0,
+          localRev: nextRev,
+          createdAt: now,
+        });
+      }
+    }
+
+    for (const prev of snapshot.wishes) {
+      const key = makeStorageKey(spaceId, prev.id);
+      const cur = await db.spaceWishes.get(key);
+      if (!cur || cur.deletedAt) continue;
+      const nextRev = (cur.localRev ?? 0) + 1;
+      await db.spaceWishes.put({
+        ...cur,
+        poiId: prev.poiId,
+        address: prev.address,
+        city: prev.city,
+        lat: prev.lat,
+        lng: prev.lng,
+        localRev: nextRev,
+        updatedAt: now,
+        dirty: !cur.isSample,
+      });
+      if (!cur.isSample && isUserSpace(spaceId)) {
+        await db.syncOps.put({
+          opId: makeOpId(),
+          spaceId,
+          entityType: 'wish',
+          entityId: prev.id,
+          action: 'upsert',
+          baseVersion: cur.serverVersion ?? 0,
+          localRev: nextRev,
+          createdAt: now,
+        });
+      }
+    }
+  });
+}
+
+export async function splitEntryFromShop(
+  entryId: string,
+  spaceId = activeSpaceId
+): Promise<NoodleEntry | null> {
+  const existing = await db.spaceEntries.get(makeStorageKey(spaceId, entryId));
+  if (!existing || existing.deletedAt || existing.trashedAt || existing.isHomemade) return null;
+  return saveEntry(
+    {
+      ...existing,
+      poiId: undefined,
+      shopLat: undefined,
+      shopLng: undefined,
+      customShopKey: `split:${entryId}`,
+      updatedAt: Date.now(),
+    },
+    { markDirty: true, spaceId }
+  );
+}
+
 // --- Public Contributions local mirror & offline revoke queue (R1 / AC03) ---
 export async function getSpaceContributions(
   spaceId = activeSpaceId
@@ -963,16 +1565,18 @@ export async function clearSpaceData(spaceId: string): Promise<void> {
       db.conflicts,
       db.drafts,
       db.stagingBatches,
+      db.shopPrefs,
       db.meta,
     ],
     async () => {
-      const [eKeys, wKeys, cKeys, oKeys, cfKeys, stKeys] = await Promise.all([
+      const [eKeys, wKeys, cKeys, oKeys, cfKeys, stKeys, spKeys] = await Promise.all([
         db.spaceEntries.where('spaceId').equals(spaceId).primaryKeys(),
         db.spaceWishes.where('spaceId').equals(spaceId).primaryKeys(),
         db.contributions.where('spaceId').equals(spaceId).primaryKeys(),
         db.syncOps.where('spaceId').equals(spaceId).primaryKeys(),
         db.conflicts.where('spaceId').equals(spaceId).primaryKeys(),
         db.stagingBatches.where('spaceId').equals(spaceId).primaryKeys(),
+        db.shopPrefs.where('spaceId').equals(spaceId).primaryKeys(),
       ]);
       await Promise.all([
         db.spaceEntries.bulkDelete(eKeys),
@@ -981,6 +1585,7 @@ export async function clearSpaceData(spaceId: string): Promise<void> {
         db.syncOps.bulkDelete(oKeys),
         db.conflicts.bulkDelete(cfKeys),
         db.stagingBatches.bulkDelete(stKeys),
+        db.shopPrefs.bulkDelete(spKeys),
         db.drafts.delete(spaceId),
         db.meta.delete(`syncCursor::${spaceId}`),
       ]);

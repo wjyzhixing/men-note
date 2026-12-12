@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
+  Bookmark,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -21,10 +22,14 @@ import {
 } from 'lucide-react';
 import {
   REVISIT_META,
+  type FootprintStatusFilter,
   type LocationSuggestion,
   type NearbyPlace,
   type NoodleEntry,
   type ResolvedLocation,
+  type ShopAggregate,
+  type ShopPrefRecord,
+  type WishDraftPrefill,
   type WishItem,
 } from '../types/noodle';
 import {
@@ -40,19 +45,30 @@ import {
   loadCachedNearbyState,
   saveCachedNearbyState,
 } from '../utils/location';
+import { findNearbyPendingWishShops } from '../utils/shopIndex';
 import { BowlScoreIcon, EmptyBowlIllustration } from '../components/icons/NoodleIcons';
 import { PlaceDetailSheet } from '../components/PlaceDetailSheet';
 
 const NoodleMapView = lazy(() =>
   import('../components/NoodleMapView').then((m) => ({ default: m.NoodleMapView }))
 );
+const FootprintView = lazy(() =>
+  import('../components/FootprintView').then((m) => ({ default: m.FootprintView }))
+);
 
 interface NearbyPageProps {
   token?: string;
   localEntries: NoodleEntry[];
   wishes: WishItem[];
+  shopPrefs: ShopPrefRecord[];
+  allShops: ShopAggregate[];
   onRatePlace: (place: NearbyPlace) => void;
-  onAddWishFromPlace: (place: NearbyPlace) => Promise<void>;
+  onOpenWishEditor: (prefill: WishDraftPrefill) => void;
+  onOpenShopArchive: (shopKey: string) => void;
+  onRepeatOrder: (entry: NoodleEntry) => void;
+  onRateShopNewBowl: (shop: ShopAggregate) => void;
+  onConvertWishToEntry: (wish: WishItem) => void;
+  onLocationBackfilled: (msg: string) => Promise<void>;
   onSelectLocalEntry: (entry: NoodleEntry) => void;
   onOpenAiAssistant: (currentLocation: ResolvedLocation | null) => void;
   onShowToast: (msg: string) => void;
@@ -89,12 +105,22 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
   token,
   localEntries,
   wishes,
+  shopPrefs,
+  allShops,
   onRatePlace,
-  onAddWishFromPlace,
+  onOpenWishEditor,
+  onOpenShopArchive,
+  onRepeatOrder,
+  onRateShopNewBowl,
+  onConvertWishToEntry,
+  onLocationBackfilled,
   onSelectLocalEntry,
   onOpenAiAssistant,
   onShowToast,
 }) => {
+  const [subMode, setSubMode] = useState<'explore' | 'footprint'>('explore');
+  const [footprintInitialFilter, setFootprintInitialFilter] =
+    useState<FootprintStatusFilter>('all');
   const initialCacheRef = useRef(loadCachedNearbyState<NearbyPlace, ResolvedLocation>());
   const cached = initialCacheRef.current;
 
@@ -309,6 +335,29 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
 
   const mapSelectedPlace = mapSelectedIndex >= 0 ? enrichedPlaces[mapSelectedIndex] : null;
 
+  // F2: Nearby Pending Wish Banner (within current search radius; distinguishes manual area vs GPS/IP!)
+  const nearbyPendingWishes = useMemo(
+    () =>
+      findNearbyPendingWishShops(
+        wishes,
+        location ? { lat: location.lat, lng: location.lng } : null,
+        radius
+      ),
+    [wishes, location, radius]
+  );
+
+  // Match selected place to personal ShopAggregate for F3 inline summary
+  const selectedPlaceAggregate = useMemo(() => {
+    if (!selectedPlace) return null;
+    return (
+      allShops.find(
+        (s) =>
+          (s.poiId && s.poiId === selectedPlace.id) ||
+          s.shopName.trim() === selectedPlace.title.trim()
+      ) ?? null
+    );
+  }, [selectedPlace, allShops]);
+
   const openPlaceDetail = (place: NearbyPlace, withRoute = false) => {
     setSheetOpenWithRoute(withRoute);
     setSelectedPlace(place);
@@ -388,30 +437,58 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
 
   return (
     <div className="safe-bottom-nav">
-      {/* Header + Location Strip */}
+      {/* Header + Segmented Switch (附近找面 | 我的足迹) */}
       <header className="px-4 pt-3 pb-2 safe-top">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="font-serif-jp text-[20px] font-bold text-[#3B2F2A] flex items-center gap-1.5">
               <Compass size={19} className="text-[#E47D55]" />
-              附近找面
+              {subMode === 'footprint' ? '我的吃面足迹' : '附近找面'}
             </h1>
             <p className="text-[11px] text-[#8C7C72] mt-0.5">
-              地图找店 · 站内路线规划 · 高德口碑人均
+              {subMode === 'footprint'
+                ? '全量个人面馆地图 · 离线也能按城按状态查店'
+                : '地图找店 · 站内路线规划 · 高德口碑人均'}
             </p>
           </div>
 
+          {subMode === 'explore' && (
+            <button
+              type="button"
+              onClick={() => detectLocation(true)}
+              disabled={locating}
+              className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-1.5 text-xs font-semibold text-[#6B5B53] active:scale-95"
+            >
+              <LocateFixed size={13} className={`text-[#E47D55] ${locating ? 'animate-spin' : ''}`} />
+              <span>{locating ? '定位中…' : '重新定位'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* F1 Top Segmented Switch: 附近找面 | 我的足迹 */}
+        <div className="mt-3 grid grid-cols-2 gap-1 rounded-2xl bg-[#F2EAE0] p-1 border border-[#EAE0D2]">
           <button
             type="button"
-            onClick={() => detectLocation(true)}
-            disabled={locating}
-            className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-1.5 text-xs font-semibold text-[#6B5B53] active:scale-95"
+            onClick={() => setSubMode('explore')}
+            className={`rounded-xl py-2 text-xs font-bold transition-all ${
+              subMode === 'explore' ? 'bg-[#FFFDF9] text-[#E47D55] shadow-xs' : 'text-[#8C7C72]'
+            }`}
           >
-            <LocateFixed size={13} className={`text-[#E47D55] ${locating ? 'animate-spin' : ''}`} />
-            <span>{locating ? '定位中…' : '重新定位'}</span>
+            附近找面
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubMode('footprint')}
+            className={`rounded-xl py-2 text-xs font-bold transition-all ${
+              subMode === 'footprint' ? 'bg-[#FFFDF9] text-[#4E7552] shadow-xs' : 'text-[#8C7C72]'
+            }`}
+          >
+            我的足迹 ({allShops.length})
           </button>
         </div>
 
+        {subMode === 'explore' && (
+          <>
         {/* Clickable Current Location Bar */}
         <button
           type="button"
@@ -451,6 +528,35 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
             <ChevronRight size={14} />
           </span>
         </button>
+
+        {/* F2 Nearby Pending Wish Banner (hidden when 0 matches; manual area uses "这个商圈") */}
+        {location && nearbyPendingWishes.shopCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setFootprintInitialFilter('wish');
+              setSubMode('footprint');
+            }}
+            className="mt-2.5 w-full rounded-2xl bg-[#FFF8EB] border border-[#F0D6A8] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-full bg-[#F2C14E] text-[#5A3E05] flex items-center justify-center shrink-0">
+                <Bookmark size={13} fill="#5A3E05" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#8A5A12] truncate">
+                  {location.source === 'manual'
+                    ? `这个商圈有 ${nearbyPendingWishes.shopCount} 家你想吃的店`
+                    : `附近有 ${nearbyPendingWishes.shopCount} 家你想吃的店`}
+                </div>
+                <p className="text-[10.5px] text-[#9A7A44] truncate">
+                  {formatDistance(radius)} 内 · 点此直接切到足迹地图查看待拔草门店
+                </p>
+              </div>
+            </div>
+            <ChevronRight size={15} className="text-[#C68920] shrink-0" />
+          </button>
+        )}
 
         {/* AI Noodle Sommelier Banner */}
         <button
@@ -515,8 +621,36 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
             搜索
           </button>
         </form>
+          </>
+        )}
       </header>
 
+      {subMode === 'footprint' ? (
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-xs text-[#8C7C72]">
+              正在展开我的吃面足迹…
+            </div>
+          }
+        >
+          <FootprintView
+            entries={localEntries}
+            wishes={wishes}
+            shopPrefs={shopPrefs}
+            userLocation={location}
+            initialFilter={footprintInitialFilter}
+            initialFocusCenter={location ? { lat: location.lat, lng: location.lng } : null}
+            onSwitchToNearby={() => setSubMode('explore')}
+            onOpenShopArchive={onOpenShopArchive}
+            onRepeatOrder={onRepeatOrder}
+            onRateShopNewBowl={onRateShopNewBowl}
+            onConvertWishToEntry={onConvertWishToEntry}
+            onLocationBackfilled={onLocationBackfilled}
+            onShowToast={onShowToast}
+          />
+        </Suspense>
+      ) : (
+        <>
       {/* Flavor Preset Pills */}
       <div className="px-4 mt-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {FLAVOR_PRESETS.map((preset) => {
@@ -1022,6 +1156,8 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
           </>
         )}
       </main>
+        </>
+      )}
 
       {/* Manual Area / District Picker Sheet */}
       {areaPickerOpen && (
@@ -1134,12 +1270,14 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
         token={token}
         localEntries={localEntries}
         wishes={wishes}
+        shopAggregate={selectedPlaceAggregate}
         onClose={() => {
           setSelectedPlace(null);
           setSheetOpenWithRoute(false);
         }}
         onRatePlace={onRatePlace}
-        onAddWishFromPlace={onAddWishFromPlace}
+        onOpenWishEditor={onOpenWishEditor}
+        onOpenShopArchive={onOpenShopArchive}
         onSelectLocalEntry={onSelectLocalEntry}
         onShowToast={onShowToast}
       />

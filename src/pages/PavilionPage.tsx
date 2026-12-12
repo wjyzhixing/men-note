@@ -2,34 +2,57 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowDownUp,
   Award,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronRight,
   Circle,
+  Clock,
   Cloud,
   Copy,
+  Edit3,
   Globe,
   Heart,
+  Link2,
   MapPin,
   Navigation,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Unlink,
   Utensils,
+  X,
 } from 'lucide-react';
 import {
   CATEGORY_MAP,
+  REVISIT_META,
   type AppSettings,
   type CloudSession,
   type NoodleEntry,
+  type ResolvedLocation,
+  type ShopAggregate,
   type SyncStatus,
+  type WishDraftPrefill,
   type WishItem,
 } from '../types/noodle';
 import { computeNoodleStats } from '../utils/stats';
-import { copyToClipboard, getMapNavLinks } from '../utils/location';
+import { copyToClipboard, formatDistance, getMapNavLinks } from '../utils/location';
+import {
+  calcDistanceMeters,
+  extractCityLabel,
+  getFrequentShops,
+  getWishCompletionType,
+  hasValidCoords,
+  isGenericWishDish,
+  isWishInfoStale,
+  isWishPending,
+  resolveWishShopKey,
+} from '../utils/shopIndex';
 import { AuthImage } from '../components/AuthImage';
 import {
   BowlScoreIcon,
@@ -43,6 +66,8 @@ interface PavilionPageProps {
   section: 'lists' | 'profile';
   entries: NoodleEntry[];
   wishes: WishItem[];
+  allShops: ShopAggregate[];
+  userLocation?: ResolvedLocation | null;
   settings: AppSettings;
   cloudSession: CloudSession | null;
   syncStatus: SyncStatus;
@@ -51,10 +76,13 @@ interface PavilionPageProps {
   trashCount: number;
   publishedCount: number;
   onSelectEntry: (entry: NoodleEntry) => void;
-  onAddWish: (item: Omit<WishItem, 'id' | 'visited' | 'createdAt' | 'updatedAt'>) => Promise<void>;
-  onToggleWish: (item: WishItem) => Promise<void>;
+  onOpenWishEditor: (prefill: WishDraftPrefill) => void;
+  onToggleWishManual: (item: WishItem) => Promise<void>;
+  onUnlinkWish: (wishId: string) => Promise<void>;
+  onRelinkWish: (wishId: string, entry: NoodleEntry) => Promise<void>;
   onDeleteWish: (id: string) => Promise<void>;
   onConvertWishToEntry: (item: WishItem) => void;
+  onOpenShopArchive: (shopKey: string) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onOpenCloudModal: () => void;
   onOpenPrivacyModal: () => void;
@@ -69,6 +97,8 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   section,
   entries,
   wishes,
+  allShops,
+  userLocation,
   settings,
   cloudSession,
   syncStatus,
@@ -77,10 +107,13 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   trashCount,
   publishedCount,
   onSelectEntry,
-  onAddWish,
-  onToggleWish,
+  onOpenWishEditor,
+  onToggleWishManual,
+  onUnlinkWish,
+  onRelinkWish,
   onDeleteWish,
   onConvertWishToEntry,
+  onOpenShopArchive,
   onUpdateSettings,
   onOpenCloudModal,
   onOpenPrivacyModal,
@@ -92,35 +125,95 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
 }) => {
   const [listSubTab, setListSubTab] = useState<ListSubTab>('wishes');
   const [copiedWishId, setCopiedWishId] = useState<string | null>(null);
-  const [showAddWish, setShowAddWish] = useState(false);
-  const [wishShop, setWishShop] = useState('');
-  const [wishNoodle, setWishNoodle] = useState('');
-  const [wishArea, setWishArea] = useState('');
-  const [wishSource, setWishSource] = useState('小红书种草');
-  const [wishMemo, setWishMemo] = useState('');
+  const [wishQuery, setWishQuery] = useState('');
+  const [wishCityFilter, setWishCityFilter] = useState('');
+  const [wishBudgetFilter, setWishBudgetFilter] = useState<'all' | '35' | '60'>('all');
+  const [wishOpenOnly, setWishOpenOnly] = useState(false);
+  const [wishSort, setWishSort] = useState<'time' | 'distance'>('time');
+  const [relinkingWishId, setRelinkingWishId] = useState<string | null>(null);
 
   const stats = useMemo(() => computeNoodleStats(entries), [entries]);
+  const realEntries = useMemo(
+    () => entries.filter((e) => !e.isSample && !e.deletedAt && !e.trashedAt),
+    [entries]
+  );
+  const entryById = useMemo(
+    () => new Map(realEntries.map((e) => [e.id, e])),
+    [realEntries]
+  );
+  const frequentShops = useMemo(() => getFrequentShops(allShops), [allShops]);
   const realWishes = useMemo(() => wishes.filter((w) => !w.isSample), [wishes]);
-  const pendingWishes = useMemo(() => realWishes.filter((w) => !w.visited), [realWishes]);
-  const doneWishes = useMemo(() => realWishes.filter((w) => w.visited), [realWishes]);
+  const pendingWishes = useMemo(() => realWishes.filter((w) => isWishPending(w)), [realWishes]);
+  const doneWishes = useMemo(() => realWishes.filter((w) => !isWishPending(w)), [realWishes]);
 
-  const handleCreateWish = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!wishShop.trim()) return;
-    await onAddWish({
-      shopName: wishShop.trim(),
-      recommendedNoodle: wishNoodle.trim() || '进店随缘点一碗',
-      area: wishArea.trim() || undefined,
-      source: wishSource.trim() || undefined,
-      memo: wishMemo.trim() || undefined,
+  const wishCities = useMemo(() => {
+    const s = new Set<string>();
+    for (const w of pendingWishes) {
+      const c = extractCityLabel(w.city, w.address);
+      if (c) s.add(c);
+    }
+    return Array.from(s).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [pendingWishes]);
+
+  const filteredPendingWishes = useMemo(() => {
+    const q = wishQuery.trim().toLowerCase();
+    const list = pendingWishes.filter((w) => {
+      if (wishCityFilter && extractCityLabel(w.city, w.address) !== wishCityFilter) return false;
+      if (wishBudgetFilter === '35' && (w.refCost === undefined || w.refCost > 35)) return false;
+      if (wishBudgetFilter === '60' && (w.refCost === undefined || w.refCost > 60)) return false;
+      if (wishOpenOnly && !w.refOpenTime?.trim()) return false;
+      if (q) {
+        const hay = [
+          w.shopName,
+          w.recommendedNoodle,
+          w.recommendReason,
+          w.memo,
+          w.area,
+          w.city,
+          w.address,
+          w.source,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
-    setWishShop('');
-    setWishNoodle('');
-    setWishArea('');
-    setWishMemo('');
-    setShowAddWish(false);
-    onShowToast('已加入你的想吃小清单，找个晴天去拔草吧！');
-  };
+
+    const effectiveSort = wishSort === 'distance' && userLocation ? 'distance' : 'time';
+    return [...list].sort((a, b) => {
+      if (effectiveSort === 'distance' && userLocation) {
+        const da = hasValidCoords(a.lat, a.lng)
+          ? calcDistanceMeters(userLocation, { lat: a.lat!, lng: a.lng! })
+          : Number.MAX_SAFE_INTEGER;
+        const db = hasValidCoords(b.lat, b.lng)
+          ? calcDistanceMeters(userLocation, { lat: b.lat!, lng: b.lng! })
+          : Number.MAX_SAFE_INTEGER;
+        if (da !== db) return da - db;
+      }
+      return b.createdAt - a.createdAt;
+    });
+  }, [pendingWishes, wishQuery, wishCityFilter, wishBudgetFilter, wishOpenOnly, wishSort, userLocation]);
+
+  // Group pending wishes by shop so multiple dishes at the same shop display cleanly together
+  const groupedPendingWishes = useMemo(() => {
+    const groups = new Map<string, { shopKey: string; shopName: string; items: WishItem[]; distance?: number }>();
+    for (const w of filteredPendingWishes) {
+      const key = resolveWishShopKey(w);
+      let g = groups.get(key);
+      if (!g) {
+        const dist =
+          userLocation && hasValidCoords(w.lat, w.lng)
+            ? calcDistanceMeters(userLocation, { lat: w.lat!, lng: w.lng! })
+            : undefined;
+        g = { shopKey: key, shopName: w.shopName, items: [], distance: dist };
+        groups.set(key, g);
+      }
+      g.items.push(w);
+    }
+    return Array.from(groups.values());
+  }, [filteredPendingWishes, userLocation]);
 
   return (
     <div className="safe-bottom-nav">
@@ -173,250 +266,576 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
       </header>
 
       <main className="px-4 mt-3 space-y-4">
-        {/* SUB-TAB 1: WISH LIST */}
+        {/* SUB-TAB 1: F2 SMART WISH LIST */}
         {section === 'lists' && listSubTab === 'wishes' && (
           <div className="space-y-3.5 animate-fade-up">
-            {/* Add Wish Button / Form */}
-            {!showAddWish ? (
-              <button
-                type="button"
-                onClick={() => setShowAddWish(true)}
-                className="w-full paper-card rounded-2xl px-4 py-3.5 flex items-center justify-between text-left border-dashed border-[#DFD2C0] active:scale-[0.985] transition-transform"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full bg-[#FDF0E9] text-[#E47D55] flex items-center justify-center">
-                    <Plus size={18} />
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-[#3B2F2A]">种草一家想去的面馆</div>
-                    <div className="text-[11px] text-[#8C7C72]">
-                      刷小红书或朋友安利时先顺手存下来
-                    </div>
+            {/* Shared Smart Wish Editor Trigger */}
+            <button
+              type="button"
+              onClick={() => onOpenWishEditor({})}
+              className="w-full paper-card rounded-2xl px-4 py-3.5 flex items-center justify-between text-left border-dashed border-[#DFD2C0] active:scale-[0.985] transition-transform"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-[#FDF0E9] text-[#E47D55] flex items-center justify-center">
+                  <Plus size={18} />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-[#3B2F2A]">种草一家想去的面馆</div>
+                  <div className="text-[11px] text-[#8C7C72]">
+                    可单独保留推荐理由与备注 · 支持搜分店补坐标
                   </div>
                 </div>
-              </button>
-            ) : (
-              <form
-                onSubmit={handleCreateWish}
-                className="paper-card rounded-[20px] p-4 space-y-3 animate-fade-up"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-[#3B2F2A]">添加想吃的面馆</h3>
+              </div>
+              <ChevronRight size={16} className="text-[#C65B32]" />
+            </button>
+
+            {/* Search, Filter & Sort Controls */}
+            {pendingWishes.length > 0 && (
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#A69589]"
+                  />
+                  <input
+                    type="search"
+                    value={wishQuery}
+                    onChange={(e) => setWishQuery(e.target.value)}
+                    placeholder="搜店名、想吃的面、推荐理由、商圈或备注…"
+                    className="w-full rounded-full bg-[#FFFDF9] border border-[#EAE0D2] pl-8 pr-8 py-2 text-[14px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                  />
+                  {wishQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setWishQuery('')}
+                      aria-label="清空搜索"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#8C7C72]"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setShowAddWish(false)}
-                    className="text-xs text-[#8C7C72]"
+                    onClick={() => {
+                      if (!userLocation && wishSort === 'time') {
+                        onShowToast('暂无定位信息，先按收藏时间为你排序哦');
+                        return;
+                      }
+                      setWishSort((s) => (s === 'time' ? 'distance' : 'time'));
+                    }}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-1 font-semibold text-[#6B5B53]"
                   >
-                    收起
+                    <ArrowDownUp size={11} className="text-[#E47D55]" />
+                    {wishSort === 'distance' && userLocation ? '离我最近' : '按收藏时间'}
+                  </button>
+
+                  {wishCities.length > 0 && (
+                    <select
+                      aria-label="按城市筛选想吃清单"
+                      value={wishCityFilter}
+                      onChange={(e) => setWishCityFilter(e.target.value)}
+                      className="shrink-0 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-1 text-[11px] font-medium text-[#6B5B53] focus:outline-none focus:border-[#E47D55]"
+                    >
+                      <option value="">全部城市</option>
+                      {wishCities.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {(
+                    [
+                      ['all', '预算不限'],
+                      ['35', '≤¥35'],
+                      ['60', '≤¥60'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setWishBudgetFilter(val)}
+                      className={`shrink-0 rounded-full px-2.5 py-1 border ${
+                        wishBudgetFilter === val
+                          ? 'bg-[#FDF0E9] border-[#E47D55] text-[#C65B32] font-bold'
+                          : 'bg-[#FFFDF9] border-[#EAE0D2] text-[#7D6D63]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setWishOpenOnly((v) => !v)}
+                    className={`shrink-0 rounded-full px-2.5 py-1 border ${
+                      wishOpenOnly
+                        ? 'bg-[#EEF4EE] border-[#7F9E82] text-[#4E7552] font-bold'
+                        : 'bg-[#FFFDF9] border-[#EAE0D2] text-[#7D6D63]'
+                    }`}
+                  >
+                    有营业时间
                   </button>
                 </div>
-
-                <input
-                  type="text"
-                  required
-                  value={wishShop}
-                  onChange={(e) => setWishShop(e.target.value)}
-                  placeholder="面馆名字（必填）"
-                  className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2 text-[15.5px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
-                />
-                <input
-                  type="text"
-                  value={wishNoodle}
-                  onChange={(e) => setWishNoodle(e.target.value)}
-                  placeholder="想点的招牌面（例如：柚子盐拉面）"
-                  className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2 text-[15.5px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={wishArea}
-                    onChange={(e) => setWishArea(e.target.value)}
-                    placeholder="商圈/位置（选填）"
-                    className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
-                  />
-                  <input
-                    type="text"
-                    value={wishSource}
-                    onChange={(e) => setWishSource(e.target.value)}
-                    placeholder="种草来源"
-                    className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
-                  />
-                </div>
-                <textarea
-                  rows={2}
-                  value={wishMemo}
-                  onChange={(e) => setWishMemo(e.target.value)}
-                  placeholder="备注（如：几点去不用排队、必加配菜…）"
-                  className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55] resize-none"
-                />
-                <button
-                  type="submit"
-                  className="w-full rounded-xl bg-[#E47D55] py-2.5 text-sm font-bold text-[#FFFDF9] active:scale-[0.98] transition-transform"
-                >
-                  放进想吃清单
-                </button>
-              </form>
+              </div>
             )}
 
-            {/* Pending Wishes */}
-            {pendingWishes.length === 0 ? (
+            {/* Pending Wishes Grouped by Shop */}
+            {groupedPendingWishes.length === 0 ? (
               <div className="paper-card rounded-[20px] p-6 text-center text-xs text-[#8C7C72]">
-                待拔草清单空空的，快把收藏夹里的面馆记进来吧～
+                {pendingWishes.length === 0
+                  ? '待拔草清单空空的，快把 AI 推荐或收藏夹里的面馆记进来吧～'
+                  : '当前筛选条件下没有匹配的待拔草心愿，试着放宽筛选看看'}
               </div>
             ) : (
               <div className="space-y-3">
-                {pendingWishes.map((item) => (
-                  <div key={item.id} className="paper-card rounded-[20px] p-4 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => onToggleWish(item)}
-                          aria-label="标记为已拔草"
-                          className="mt-0.5 text-[#A8988C] hover:text-[#7F9E82]"
-                        >
-                          <Circle size={19} />
-                        </button>
+                {groupedPendingWishes.map((group) => {
+                  const shopAgg = allShops.find((s) => s.shopKey === group.shopKey);
+                  return (
+                    <div key={group.shopKey} className="paper-card rounded-[20px] p-3.5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <h4 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
-                            {item.shopName}
-                          </h4>
-                          <p className="text-xs text-[#E47D55] font-medium mt-0.5">
-                            想吃：{item.recommendedNoodle}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h4 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                              {group.shopName}
+                            </h4>
+                            {group.items.length > 1 && (
+                              <span className="rounded-full bg-[#FDF6E3] border border-[#F0D6A8] px-2 py-0.5 text-[10px] font-bold text-[#9A6510]">
+                                {group.items.length} 道想吃
+                              </span>
+                            )}
+                            {group.distance !== undefined && (
+                              <span className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[10px] font-mono-receipt font-semibold text-[#C65B32]">
+                                {formatDistance(group.distance)}
+                              </span>
+                            )}
+                          </div>
+                          {(group.items[0].address || group.items[0].area || group.items[0].city) && (
+                            <p className="mt-0.5 text-[11px] text-[#8C7C72] inline-flex items-center gap-1">
+                              <MapPin size={11} className="shrink-0 text-[#E47D55]" />
+                              <span className="truncate">
+                                {[group.items[0].city, group.items[0].area, group.items[0].address]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </p>
+                          )}
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteWish(item.id)}
-                        aria-label="删除想吃项"
-                        className="p-1 text-[#B5A79D] hover:text-[#B45664]"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-
-                    {(item.address || item.area || item.source) && (
-                      <div className="flex items-center flex-wrap gap-2 pl-7 text-[11px] text-[#8C7C72]">
-                        {(item.address || item.area) && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin size={11} className="shrink-0 text-[#E47D55]" />
-                            {item.address || item.area}
-                          </span>
-                        )}
-                        {item.source && (
-                          <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5">
-                            {item.source}
-                          </span>
+                        {shopAgg && shopAgg.totalBowls > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenShopArchive(shopAgg.shopKey)}
+                            className="shrink-0 rounded-full bg-[#EEF4EE] border border-[#CBE0CD] px-2.5 py-1 text-[10.5px] font-bold text-[#4E7552]"
+                          >
+                            吃过 {shopAgg.totalBowls} 碗
+                          </button>
                         )}
                       </div>
-                    )}
 
-                    {item.memo && (
-                      <p className="pl-7 text-xs leading-relaxed text-[#6B5B53]">{item.memo}</p>
-                    )}
+                      <div className="space-y-2.5">
+                        {group.items.map((item, idx) => {
+                          const staleInfo = isWishInfoStale(item);
+                          const hasRealDish = !isGenericWishDish(item.recommendedNoodle);
+                          return (
+                            <div
+                              key={item.id}
+                              className={`${
+                                idx > 0 ? 'pt-2.5 border-t border-dashed border-[#E4D7C5]' : ''
+                              } space-y-2`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleWishManual(item)}
+                                    aria-label="手动标记为已吃过"
+                                    title="手动勾选已吃过（不创建虚构手账）"
+                                    className="mt-0.5 text-[#A8988C] hover:text-[#7F9E82]"
+                                  >
+                                    <Circle size={18} />
+                                  </button>
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center flex-wrap gap-1.5">
+                                      <span className="text-xs font-bold text-[#E47D55]">
+                                        {hasRealDish ? `想点：${item.recommendedNoodle}` : '到店再选招牌面'}
+                                      </span>
+                                      {item.source && (
+                                        <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5 text-[10px] text-[#7D6D63]">
+                                          {item.source}
+                                        </span>
+                                      )}
+                                      {typeof item.refCost === 'number' && item.refCost > 0 && (
+                                        <span className="rounded-full bg-[#F4F0E8] px-2 py-0.5 text-[10px] font-mono-receipt text-[#6B5B53]">
+                                          参考 ¥{item.refCost}
+                                        </span>
+                                      )}
+                                      {item.refOpenTime && (
+                                        <span className="inline-flex items-center gap-0.5 text-[10px] text-[#8C7C72]">
+                                          <Clock size={10} />
+                                          {item.refOpenTime}
+                                        </span>
+                                      )}
+                                      {staleInfo && (
+                                        <span className="rounded-full bg-[#FFF8EB] border border-[#F0D6A8] px-1.5 py-0.5 text-[9.5px] text-[#9A6510]">
+                                          价格/营业待确认
+                                        </span>
+                                      )}
+                                    </div>
 
-                    <div className="pl-7 pt-1 flex items-center flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onConvertWishToEntry(item)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-3.5 py-1.5 text-xs font-bold text-[#C65B32] active:scale-95 transition-transform"
-                      >
-                        <Utensils size={12} />
-                        我吃到了！去打分 →
-                      </button>
+                                    {item.recommendReason && (
+                                      <div className="rounded-xl bg-[#FDF7F2] border border-[#F4DFD0] px-2.5 py-1.5 text-[11.5px] text-[#6B4A38] leading-relaxed">
+                                        <span className="font-bold text-[#C65B32]">推荐理由：</span>
+                                        {item.recommendReason}
+                                      </div>
+                                    )}
 
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const txt = item.address
-                            ? `${item.shopName}｜${item.address}`
-                            : item.shopName;
-                          if (await copyToClipboard(txt)) {
-                            setCopiedWishId(item.id);
-                            window.setTimeout(() => setCopiedWishId(null), 1500);
-                            onShowToast('已复制店铺信息');
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1.5 text-[11px] font-medium text-[#6B5B53] active:scale-95"
-                      >
-                        {copiedWishId === item.id ? <Check size={11} /> : <Copy size={11} />}
-                        {copiedWishId === item.id ? '已复制' : '复制'}
-                      </button>
+                                    {item.memo && (
+                                      <p className="text-xs leading-relaxed text-[#5A4B43]">
+                                        <span className="text-[#8C7C72]">备注：</span>
+                                        {item.memo}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
 
-                      {typeof item.lat === 'number' && typeof item.lng === 'number' && (
-                        <a
-                          href={
-                            getMapNavLinks({
-                              title: item.shopName,
-                              address: item.address,
-                              lat: item.lat,
-                              lng: item.lng,
-                            }).apple
-                          }
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1.5 text-[11px] font-medium text-[#6B5B53]"
-                        >
-                          <Navigation size={11} className="text-[#E47D55]" />
-                          导航
-                        </a>
-                      )}
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenWishEditor({ editingWish: item })}
+                                    aria-label="编辑想吃项"
+                                    className="p-1 text-[#8C7C72] hover:text-[#E47D55]"
+                                  >
+                                    <Edit3 size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteWish(item.id)}
+                                    aria-label="删除想吃项"
+                                    className="p-1 text-[#B5A79D] hover:text-[#B45664]"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="pl-6 flex items-center flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onConvertWishToEntry(item)}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-3 py-1.5 text-xs font-bold text-[#C65B32] active:scale-95 transition-transform"
+                                >
+                                  <Utensils size={12} />
+                                  我吃到了！去打分
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const txt = item.address
+                                      ? `${item.shopName}｜${item.address}`
+                                      : item.shopName;
+                                    if (await copyToClipboard(txt)) {
+                                      setCopiedWishId(item.id);
+                                      window.setTimeout(() => setCopiedWishId(null), 1500);
+                                      onShowToast('已复制店铺信息');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1.5 text-[11px] font-medium text-[#6B5B53] active:scale-95"
+                                >
+                                  {copiedWishId === item.id ? <Check size={11} /> : <Copy size={11} />}
+                                  {copiedWishId === item.id ? '已复制' : '复制'}
+                                </button>
+
+                                {hasValidCoords(item.lat, item.lng) && (
+                                  <a
+                                    href={
+                                      getMapNavLinks({
+                                        title: item.shopName,
+                                        address: item.address,
+                                        lat: item.lat!,
+                                        lng: item.lng!,
+                                      }).apple
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1.5 text-[11px] font-medium text-[#6B5B53]"
+                                  >
+                                    <Navigation size={11} className="text-[#E47D55]" />
+                                    导航
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
-            {/* Visited Archive */}
+            {/* Visited Archive (F2 AC16: preserves original wish vs actual dish + unlink without deleting entry) */}
             {doneWishes.length > 0 && (
               <div className="pt-2">
                 <h3 className="text-xs font-bold text-[#8C7C72] mb-2 px-1">
                   已拔草 ({doneWishes.length})
                 </h3>
                 <div className="space-y-2">
-                  {doneWishes.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl bg-[#FFFDF9]/75 border border-[#EAE0D2] px-3.5 py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => onToggleWish(item)}
-                          aria-label="恢复为未拔草"
-                          className="text-[#7F9E82]"
-                        >
-                          <CheckCircle2 size={17} />
-                        </button>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#8C7C72] line-through truncate">
-                            {item.shopName}
-                          </div>
-                          <div className="text-[11px] text-[#A8988C] truncate">
-                            {item.recommendedNoodle}
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteWish(item.id)}
-                        aria-label="删除"
-                        className="p-1 text-[#CBBBA9] hover:text-[#B45664]"
+                  {doneWishes.map((item) => {
+                    const compType = getWishCompletionType(item);
+                    const linkedEntry = item.linkedEntryId
+                      ? entryById.get(item.linkedEntryId)
+                      : undefined;
+                    const isRemovedLink =
+                      compType === 'checkin' &&
+                      (item.linkStatus === 'entry_removed' || !linkedEntry);
+                    const shopKey = resolveWishShopKey(item);
+                    const shopAgg = allShops.find((s) => s.shopKey === shopKey);
+                    const relinkCandidates =
+                      relinkingWishId === item.id
+                        ? realEntries.filter(
+                            (e) =>
+                              !e.isHomemade &&
+                              ((item.poiId && e.poiId === item.poiId) ||
+                                e.shopName.trim() === item.shopName.trim())
+                          )
+                        : [];
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-2xl bg-[#FFFDF9]/85 border border-[#EAE0D2] p-3 space-y-2"
                       >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onToggleWishManual(item)}
+                              aria-label="恢复为未拔草"
+                              title="撤销完成（不删除手账）"
+                              className="mt-0.5 text-[#7F9E82]"
+                            >
+                              <CheckCircle2 size={17} />
+                            </button>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span className="text-xs font-bold text-[#5A4B43]">
+                                  {item.shopName}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    isRemovedLink
+                                      ? 'bg-[#FFF8EB] text-[#9A6510] border border-[#F0D6A8]'
+                                      : compType === 'checkin'
+                                        ? 'bg-[#EEF4EE] text-[#4E7552]'
+                                        : 'bg-[#F3ECE6] text-[#7D6D63]'
+                                  }`}
+                                >
+                                  {isRemovedLink
+                                    ? '原记录已移除'
+                                    : compType === 'checkin'
+                                      ? '已打卡关联'
+                                      : '手动标已吃'}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#8C7C72]">
+                                {!isGenericWishDish(item.recommendedNoodle) && (
+                                  <span>原想吃：{item.recommendedNoodle}</span>
+                                )}
+                                {item.actualNoodleName && (
+                                  <span className="ml-2 text-[#4E7552] font-medium">
+                                    实际吃了：{item.actualNoodleName}
+                                  </span>
+                                )}
+                              </div>
+                              {item.recommendReason && (
+                                <div className="text-[10.5px] text-[#9A8B81] truncate">
+                                  原理由：{item.recommendReason}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteWish(item.id)}
+                            aria-label="删除"
+                            className="p-1 text-[#CBBBA9] hover:text-[#B45664]"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+
+                        <div className="pl-6 flex items-center flex-wrap gap-1.5 text-[11px]">
+                          {linkedEntry && !isRemovedLink && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectEntry(linkedEntry)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-1 font-semibold text-[#C65B32]"
+                            >
+                              <BookOpen size={11} />
+                              查看原手账
+                            </button>
+                          )}
+                          {compType === 'checkin' && (
+                            <button
+                              type="button"
+                              onClick={() => onUnlinkWish(item.id)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[#6B5B53]"
+                            >
+                              <Unlink size={11} />
+                              {isRemovedLink ? '改回待拔草' : '撤销关联'}
+                            </button>
+                          )}
+                          {isRemovedLink && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRelinkingWishId((prev) => (prev === item.id ? null : item.id))
+                              }
+                              className="inline-flex items-center gap-1 rounded-full bg-[#EEF4EE] border border-[#CBE0CD] px-2.5 py-1 font-semibold text-[#4E7552]"
+                            >
+                              <Link2 size={11} />
+                              另选记录关联
+                            </button>
+                          )}
+                          {shopAgg && shopAgg.totalBowls > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenShopArchive(shopAgg.shopKey)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[#6B5B53]"
+                            >
+                              看老店档案
+                            </button>
+                          )}
+                        </div>
+
+                        {relinkingWishId === item.id && (
+                          <div className="ml-6 rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] p-2 space-y-1.5">
+                            {relinkCandidates.length === 0 ? (
+                              <p className="text-[11px] text-[#8C7C72]">
+                                暂无该店可关联的有效手账，可点「改回待拔草」或重新打卡。
+                              </p>
+                            ) : (
+                              relinkCandidates.map((cand) => (
+                                <button
+                                  key={cand.id}
+                                  type="button"
+                                  onClick={async () => {
+                                    await onRelinkWish(item.id, cand);
+                                    setRelinkingWishId(null);
+                                  }}
+                                  className="w-full rounded-lg bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between"
+                                >
+                                  <span className="truncate font-semibold text-[#3B2F2A]">
+                                    {cand.eatenAt} · {cand.noodleName}
+                                  </span>
+                                  <span className="shrink-0 text-[#4E7552] font-bold">绑定</span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {/* SUB-TAB 2: RED & BLACK RANKINGS */}
+        {/* SUB-TAB 2: FREQUENT SHOPS + RED & BLACK RANKINGS */}
         {section === 'lists' && listSubTab === 'ranks' && (
           <div className="space-y-4 animate-fade-up">
+            {/* F3 Frequent Shops Ranking (sorted by visitDays DESC, tie-broken by latestVisitDate DESC) */}
+            <section className="paper-card rounded-[22px] p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-[#EEF4EE] flex items-center justify-center text-[#4E7552]">
+                    <MapPin size={16} />
+                  </div>
+                  <div>
+                    <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                      常去面馆档案
+                    </h2>
+                    <p className="text-[11px] text-[#8C7C72]">
+                      按到店日数降序 · 点击查看「我在这家吃过」与照上次点
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {frequentShops.length === 0 ? (
+                <p className="py-4 text-center text-xs text-[#8C7C72]">
+                  记下你在外探店的面馆，这里会自动整理你的常去老店档案～
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {frequentShops.slice(0, 8).map((shop, idx) => {
+                    const revMeta = shop.latestRevisit ? REVISIT_META[shop.latestRevisit] : null;
+                    return (
+                      <button
+                        key={shop.shopKey}
+                        type="button"
+                        onClick={() => onOpenShopArchive(shop.shopKey)}
+                        className="w-full rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 flex items-center justify-between gap-2.5 text-left active:scale-[0.985] transition-transform"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                              idx === 0
+                                ? 'bg-[#4E7552] text-white'
+                                : idx === 1
+                                  ? 'bg-[#7F9E82] text-white'
+                                  : 'bg-[#EAE0D2] text-[#6B5B53]'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-serif-jp text-sm font-bold text-[#3B2F2A] truncate">
+                                {shop.shopName}
+                              </span>
+                              {revMeta && (
+                                <span
+                                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold border"
+                                  style={{
+                                    backgroundColor: revMeta.badgeBg,
+                                    color: revMeta.badgeText,
+                                    borderColor: revMeta.border,
+                                  }}
+                                >
+                                  {revMeta.label}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#8C7C72] mt-0.5 truncate">
+                              到店 {shop.visitDays} 天 · {shop.totalBowls} 碗 · 最近 {shop.latestVisitDate}
+                              {shop.latestEntry ? `（${shop.latestEntry.noodleName}）` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {shop.avgScore !== null && (
+                            <span className="font-hand text-xl font-bold text-[#E47D55] tabular-nums">
+                              {shop.avgScore.toFixed(1)}
+                            </span>
+                          )}
+                          <ChevronRight size={15} className="text-[#B5A79D]" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
             {/* Red List */}
             <section className="paper-card rounded-[22px] p-4">
               <div className="flex items-center justify-between mb-3">
@@ -862,7 +1281,7 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
               </div>
 
               <p className="text-[11px] leading-relaxed text-[#8C7C72] pt-1 border-t border-dashed border-[#DFD2C0]">
-                v3.4 可靠与安心架构：多账号空间隔离 + 默认私密手账 + 30 天回收站 + 离线完整 ZIP 归档。
+                v3.5 我的面馆地图：吃面足迹地图与海报 + 智能想吃清单（保留理由与打卡关联）+ 老店复吃档案与私人点单提醒。
               </p>
             </section>
           </div>

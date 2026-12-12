@@ -560,12 +560,15 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-node',
-    protocolVersion: '3.4',
+    protocolVersion: '3.5',
     capabilities: {
       syncV2: true,
       contributions: true,
       trash: true,
       strictAi: true,
+      footprints: true,
+      smartWish: true,
+      shopArchive: true,
     },
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),

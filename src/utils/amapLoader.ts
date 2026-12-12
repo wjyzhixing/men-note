@@ -9,12 +9,22 @@ export interface AMapMarkerInstance extends AMapOverlay {
   setzIndex?: (zIndex: number) => void;
 }
 
+export interface AMapBounds {
+  getNorthEast: () => { getLat: () => number; getLng: () => number };
+  getSouthWest: () => { getLat: () => number; getLng: () => number };
+}
+
 export interface AMapInstance {
   add: (overlays: AMapOverlay | AMapOverlay[]) => void;
   remove: (overlays: AMapOverlay | AMapOverlay[]) => void;
   clearMap: () => void;
   setCenter: (lnglat: [number, number], immediately?: boolean) => void;
   setZoom: (zoom: number, immediately?: boolean) => void;
+  setZoomAndCenter?: (zoom: number, lnglat: [number, number], immediately?: boolean) => void;
+  getZoom?: () => number;
+  getBounds?: () => AMapBounds | null;
+  on?: (event: string, handler: () => void) => void;
+  off?: (event: string, handler: () => void) => void;
   zoomIn: () => void;
   zoomOut: () => void;
   setFitView: (

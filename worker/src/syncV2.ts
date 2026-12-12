@@ -32,6 +32,12 @@ interface EntryDbRow {
   shop_address: string | null;
   shop_lat: number | null;
   shop_lng: number | null;
+  shop_city: string | null;
+  eaten_time: string | null;
+  portion_size: string | null;
+  next_order_reminder: string | null;
+  reminder_scope: string | null;
+  custom_shop_key: string | null;
   is_public_review: number | null;
   server_version: number | null;
   change_seq: number | null;
@@ -54,6 +60,14 @@ interface WishDbRow {
   tel: string | null;
   lat: number | null;
   lng: number | null;
+  city: string | null;
+  recommend_reason: string | null;
+  ref_cost: number | null;
+  ref_open_time: string | null;
+  info_updated_at: number | null;
+  completion_type: string | null;
+  link_status: string | null;
+  actual_noodle_name: string | null;
   visited: number;
   linked_entry_id: string | null;
   server_version: number | null;
@@ -140,6 +154,13 @@ export function rowToEntryPayload(r: EntryDbRow): SyncEntryPayload {
     shopAddress: r.shop_address ?? undefined,
     shopLat: r.shop_lat ?? undefined,
     shopLng: r.shop_lng ?? undefined,
+    shopCity: r.shop_city ?? undefined,
+    eatenTime: r.eaten_time ?? undefined,
+    portionSize: r.portion_size ?? undefined,
+    nextOrderReminder: r.next_order_reminder ?? undefined,
+    reminderScope:
+      r.reminder_scope === 'shop' || r.reminder_scope === 'dish' ? r.reminder_scope : undefined,
+    customShopKey: r.custom_shop_key ?? undefined,
     isPublicReview: r.is_public_review === 1,
     serverVersion: r.server_version ?? 1,
     changeSeq: r.change_seq ?? 0,
@@ -164,6 +185,26 @@ export function rowToWishPayload(r: WishDbRow): SyncWishPayload {
     tel: r.tel ?? undefined,
     lat: r.lat ?? undefined,
     lng: r.lng ?? undefined,
+    city: r.city ?? undefined,
+    recommendReason: r.recommend_reason ?? undefined,
+    refCost: r.ref_cost ?? undefined,
+    refOpenTime: r.ref_open_time ?? undefined,
+    infoUpdatedAt: r.info_updated_at ?? undefined,
+    completionType:
+      r.completion_type === 'manual' || r.completion_type === 'checkin'
+        ? r.completion_type
+        : r.visited === 1
+          ? r.linked_entry_id
+            ? 'checkin'
+            : 'manual'
+          : 'pending',
+    linkStatus:
+      r.link_status === 'linked' || r.link_status === 'entry_removed'
+        ? r.link_status
+        : r.linked_entry_id
+          ? 'linked'
+          : 'none',
+    actualNoodleName: r.actual_noodle_name ?? undefined,
     visited: r.visited === 1,
     linkedEntryId: r.linked_entry_id ?? undefined,
     serverVersion: r.server_version ?? 1,
@@ -215,7 +256,7 @@ async function purgeExpiredTrash(env: WorkerBindings, userId: string, now: numbe
     await env.DB.prepare(
       `UPDATE entries
        SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-           note = '', photos_json = '[]', is_public_review = 0,
+           note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
            server_version = ?, change_seq = ?, updated_at = ?
        WHERE user_id = ? AND id = ?`
     )
@@ -378,10 +419,11 @@ export async function processSyncV2(
             id, user_id, noodle_name, shop_name, is_homemade, category,
             overall_score, sub_scores_json, revisit, stamp, tags_json,
             price, eaten_at, weather, companion, note, photos_json,
-            use_film_filter, poi_id, shop_address, shop_lat, shop_lng, is_public_review,
-            server_version, change_seq, trashed_at, purge_after,
+            use_film_filter, poi_id, shop_address, shop_lat, shop_lng,
+            shop_city, eaten_time, portion_size, next_order_reminder, reminder_scope, custom_shop_key,
+            is_public_review, server_version, change_seq, trashed_at, purge_after,
             created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             noodle_name = excluded.noodle_name,
             shop_name = excluded.shop_name,
@@ -403,6 +445,12 @@ export async function processSyncV2(
             shop_address = excluded.shop_address,
             shop_lat = excluded.shop_lat,
             shop_lng = excluded.shop_lng,
+            shop_city = excluded.shop_city,
+            eaten_time = excluded.eaten_time,
+            portion_size = excluded.portion_size,
+            next_order_reminder = excluded.next_order_reminder,
+            reminder_scope = excluded.reminder_scope,
+            custom_shop_key = excluded.custom_shop_key,
             server_version = excluded.server_version,
             change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at,
@@ -433,6 +481,12 @@ export async function processSyncV2(
             item.shopAddress ?? null,
             typeof item.shopLat === 'number' ? item.shopLat : null,
             typeof item.shopLng === 'number' ? item.shopLng : null,
+            item.shopCity ?? null,
+            item.eatenTime ?? null,
+            item.portionSize ?? null,
+            item.nextOrderReminder ?? null,
+            item.reminderScope ?? null,
+            item.customShopKey ?? null,
             nextVer,
             seq,
             item.trashedAt ?? null,
@@ -484,7 +538,7 @@ export async function processSyncV2(
           await env.DB.prepare(
             `UPDATE entries
              SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-                 note = '', photos_json = '[]', is_public_review = 0,
+                 note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
                  server_version = ?, change_seq = ?, updated_at = ?
              WHERE user_id = ? AND id = ?`
           )
@@ -581,9 +635,11 @@ export async function processSyncV2(
           `INSERT INTO wishes (
             id, user_id, shop_name, recommended_noodle, area, source,
             memo, poi_id, address, tel, lat, lng,
+            city, recommend_reason, ref_cost, ref_open_time, info_updated_at,
+            completion_type, link_status, actual_noodle_name,
             visited, linked_entry_id, server_version, change_seq,
             trashed_at, purge_after, created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             shop_name = excluded.shop_name,
             recommended_noodle = excluded.recommended_noodle,
@@ -595,6 +651,14 @@ export async function processSyncV2(
             tel = excluded.tel,
             lat = excluded.lat,
             lng = excluded.lng,
+            city = excluded.city,
+            recommend_reason = excluded.recommend_reason,
+            ref_cost = excluded.ref_cost,
+            ref_open_time = excluded.ref_open_time,
+            info_updated_at = excluded.info_updated_at,
+            completion_type = excluded.completion_type,
+            link_status = excluded.link_status,
+            actual_noodle_name = excluded.actual_noodle_name,
             visited = excluded.visited,
             linked_entry_id = excluded.linked_entry_id,
             server_version = excluded.server_version,
@@ -617,6 +681,14 @@ export async function processSyncV2(
             w.tel ?? null,
             typeof w.lat === 'number' ? w.lat : null,
             typeof w.lng === 'number' ? w.lng : null,
+            w.city ?? null,
+            w.recommendReason ?? null,
+            typeof w.refCost === 'number' ? w.refCost : null,
+            w.refOpenTime ?? null,
+            typeof w.infoUpdatedAt === 'number' ? w.infoUpdatedAt : null,
+            w.completionType ?? (w.visited ? (w.linkedEntryId ? 'checkin' : 'manual') : 'pending'),
+            w.linkStatus ?? (w.linkedEntryId ? 'linked' : 'none'),
+            w.actualNoodleName ?? null,
             w.visited ? 1 : 0,
             w.linkedEntryId ?? null,
             nextVer,

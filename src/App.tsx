@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EASTER_EGG_MESSAGES,
   type AppSettings,
@@ -7,8 +7,11 @@ import {
   type NoodleEntry,
   type PublicContribution,
   type ResolvedLocation,
+  type ShopAggregate,
+  type ShopPrefRecord,
   type SyncConflictItem,
   type SyncStatus,
+  type WishDraftPrefill,
   type WishItem,
 } from './types/noodle';
 import {
@@ -16,6 +19,7 @@ import {
   countPendingRevokes,
   countPendingSyncItems,
   DEFAULT_SETTINGS,
+  dismissShopReminder,
   getActiveSpaceId,
   getAllEntries,
   getAllWishes,
@@ -25,12 +29,15 @@ import {
   getSettings,
   getSpaceConflicts,
   getSpaceContributions,
+  getSpaceShopPrefs,
   getTrashedEntries,
   getTrashedWishes,
   getUserSpaceId,
   loadCloudSession,
+  mergeShopDishAlias,
   onSpaceChange,
   purgeExpiredLocalTrash,
+  relinkWishToEntry,
   requestPersistentStorage,
   restoreEntry,
   restoreWish,
@@ -39,8 +46,12 @@ import {
   saveWish,
   setActiveSpaceId,
   setMetaFlag,
+  splitEntryFromShop,
+  toggleWishManualComplete,
   trashEntry,
   trashWish,
+  undoShopDishAlias,
+  unlinkWishFromEntry,
   updateSettings,
 } from './db/database';
 import { createSeedEntries, createSeedWishes } from './db/seedData';
@@ -48,6 +59,12 @@ import { abortActiveSync, runCloudSync } from './services/sync';
 import { revokeAllAuthMediaUrls, setAuthMediaContext } from './utils/authMedia';
 import { shouldShowIosInstallPrompt } from './utils/ios';
 import { loadCachedNearbyState } from './utils/location';
+import {
+  buildRepeatOrderPrefill,
+  buildShopIndex,
+  isGenericWishDish,
+  resolveEntryShopKey,
+} from './utils/shopIndex';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { IosInstallBanner } from './components/IosInstallBanner';
 import { EasterEggToast } from './components/EasterEggToast';
@@ -96,13 +113,12 @@ const SyncConflictModal = lazy(() =>
 const GuestMergeModal = lazy(() =>
   import('./components/GuestMergeModal').then((m) => ({ default: m.GuestMergeModal }))
 );
-
-function createWishId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `wish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
+const WishFormSheet = lazy(() =>
+  import('./components/WishFormSheet').then((m) => ({ default: m.WishFormSheet }))
+);
+const ShopArchiveSheet = lazy(() =>
+  import('./components/ShopArchiveSheet').then((m) => ({ default: m.ShopArchiveSheet }))
+);
 
 interface ToastState {
   message: string;
@@ -114,6 +130,7 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('journal');
   const [entries, setEntries] = useState<NoodleEntry[]>([]);
   const [wishes, setWishes] = useState<WishItem[]>([]);
+  const [shopPrefs, setShopPrefs] = useState<ShopPrefRecord[]>([]);
   const [contributions, setContributions] = useState<PublicContribution[]>([]);
   const [conflicts, setConflicts] = useState<SyncConflictItem[]>([]);
   const [trashCount, setTrashCount] = useState(0);
@@ -150,7 +167,19 @@ export const App: React.FC = () => {
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [aiInitialLocation, setAiInitialLocation] = useState<ResolvedLocation | null>(null);
   const [aiDetailPlace, setAiDetailPlace] = useState<NearbyPlace | null>(null);
+  const [wishEditorPrefill, setWishEditorPrefill] = useState<WishDraftPrefill | null>(null);
+  const [wishEditorOpen, setWishEditorOpen] = useState(false);
+  const [archiveShopKey, setArchiveShopKey] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  const shopIndex = useMemo(
+    () => buildShopIndex(entries, wishes, shopPrefs),
+    [entries, wishes, shopPrefs]
+  );
+  const activeArchiveShop = useMemo(
+    () => (archiveShopKey ? shopIndex.byKey.get(archiveShopKey) ?? null : null),
+    [archiveShopKey, shopIndex]
+  );
 
   const syncTimerRef = useRef<number | null>(null);
 
@@ -192,6 +221,7 @@ export const App: React.FC = () => {
       const [
         loadedEntries,
         loadedWishes,
+        loadedShopPrefs,
         loadedContribs,
         loadedConflicts,
         trashedE,
@@ -203,6 +233,7 @@ export const App: React.FC = () => {
       ] = await Promise.all([
         getAllEntries(spaceId),
         getAllWishes(spaceId),
+        getSpaceShopPrefs(spaceId),
         getSpaceContributions(spaceId),
         getSpaceConflicts(spaceId),
         getTrashedEntries(spaceId),
@@ -215,6 +246,7 @@ export const App: React.FC = () => {
 
       setEntries(loadedEntries);
       setWishes(loadedWishes);
+      setShopPrefs(loadedShopPrefs);
       setContributions(loadedContribs);
       setConflicts(loadedConflicts);
       setTrashCount(trashedE.length + trashedW.length);
@@ -413,24 +445,9 @@ export const App: React.FC = () => {
     setFormOpen(true);
   };
 
-  const handleSaveEntry = async (entry: NoodleEntry, fromWishId?: string) => {
+  const handleSaveEntry = async (entry: NoodleEntry, linkedWishId?: string) => {
     const isCreate = !editingEntry;
-    const saved = await saveEntry(entry, { markDirty: true });
-
-    if (fromWishId) {
-      const targetWish = wishes.find((w) => w.id === fromWishId);
-      if (targetWish) {
-        await saveWish(
-          {
-            ...targetWish,
-            visited: true,
-            linkedEntryId: saved.id,
-            updatedAt: Date.now(),
-          },
-          { markDirty: true }
-        );
-      }
-    }
+    const saved = await saveEntry(entry, { markDirty: true, linkWishId: linkedWishId });
 
     await reloadData();
 
@@ -441,7 +458,7 @@ export const App: React.FC = () => {
     if (isCreate && settings.enableEasterEgg) {
       const msg =
         EASTER_EGG_MESSAGES[Math.floor(Math.random() * EASTER_EGG_MESSAGES.length)];
-      showToast(msg);
+      showToast(linkedWishId ? `${msg}（已关联拔草心愿）` : msg);
     } else if (!isCreate) {
       showToast('私人手账修改已保存');
     }
@@ -503,36 +520,49 @@ export const App: React.FC = () => {
     setFormOpen(true);
   };
 
-  const handleAddWish = async (
-    item: Omit<WishItem, 'id' | 'visited' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const now = Date.now();
-    await saveWish(
-      {
-        ...item,
-        id: createWishId(),
-        visited: false,
-        createdAt: now,
-        updatedAt: now,
-      },
-      { markDirty: true }
-    );
+  const handleOpenWishEditor = (prefill: WishDraftPrefill) => {
+    setWishEditorPrefill(prefill);
+    setWishEditorOpen(true);
+  };
+
+  const handleSaveWishFromSheet = async (wish: WishItem) => {
+    const isEdit = wishes.some((w) => w.id === wish.id);
+    await saveWish(wish, { markDirty: true });
     await reloadData();
+    showToast(
+      isEdit ? '已更新想吃心愿（保留首次收藏日）' : `已把「${wish.shopName}」收进想吃清单！`
+    );
     if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
 
-  const handleToggleWish = async (item: WishItem) => {
-    await saveWish(
-      {
-        ...item,
-        visited: !item.visited,
-        updatedAt: Date.now(),
-      },
-      { markDirty: true }
-    );
+  const handleToggleWishManual = async (item: WishItem) => {
+    const updated = await toggleWishManualComplete(item.id);
     await reloadData();
+    if (updated?.visited) {
+      showToast('已标为手动吃过（不创建虚构手账，随时可撤销）');
+    } else {
+      showToast('已恢复到待拔草清单');
+    }
+    if (cloudSession && !cloudSession.sessionLocked) {
+      scheduleBackgroundSync();
+    }
+  };
+
+  const handleUnlinkWish = async (wishId: string) => {
+    await unlinkWishFromEntry(wishId);
+    await reloadData();
+    showToast('已撤销关联，原手账完整保留，心愿已回到待拔草');
+    if (cloudSession && !cloudSession.sessionLocked) {
+      scheduleBackgroundSync();
+    }
+  };
+
+  const handleRelinkWish = async (wishId: string, entry: NoodleEntry) => {
+    await relinkWishToEntry(wishId, entry);
+    await reloadData();
+    showToast(`已关联到手账「${entry.noodleName}」`);
     if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
@@ -564,10 +594,11 @@ export const App: React.FC = () => {
     setEditingEntry(null);
     setFormPrefill({
       shopName: item.shopName,
-      noodleName: item.recommendedNoodle,
+      noodleName: isGenericWishDish(item.recommendedNoodle) ? '' : item.recommendedNoodle,
       note: item.memo ? `种草笔记：${item.memo}\n` : '',
       poiId: item.poiId,
       shopAddress: item.address,
+      shopCity: item.city,
       shopLat: item.lat,
       shopLng: item.lng,
       fromWishId: item.id,
@@ -581,34 +612,74 @@ export const App: React.FC = () => {
       shopName: place.title,
       poiId: place.id,
       shopAddress: place.address,
+      shopCity: place.city,
       shopLat: place.location.lat,
       shopLng: place.location.lng,
     });
     setFormOpen(true);
   };
 
-  const handleAddWishFromPlace = async (place: NearbyPlace) => {
-    const now = Date.now();
-    await saveWish(
-      {
-        id: createWishId(),
-        shopName: place.title,
-        recommendedNoodle: '到店尝尝招牌面',
-        area: place.district || place.city,
-        source: '附近找面发现',
-        poiId: place.id,
-        address: place.address,
-        tel: place.tel,
-        lat: place.location.lat,
-        lng: place.location.lng,
-        visited: false,
-        createdAt: now,
-        updatedAt: now,
-      },
-      { markDirty: true }
-    );
+  const handleRepeatOrder = (entry: NoodleEntry) => {
+    setEditingEntry(null);
+    setFormPrefill(buildRepeatOrderPrefill(entry));
+    setFormOpen(true);
+  };
+
+  const handleRateShopNewBowl = (shop: ShopAggregate) => {
+    setEditingEntry(null);
+    setFormPrefill({
+      shopName: shop.shopName,
+      poiId: shop.poiId,
+      shopAddress: shop.address,
+      shopCity: shop.city,
+      shopLat: shop.lat,
+      shopLng: shop.lng,
+    });
+    setFormOpen(true);
+  };
+
+  const handleOpenArchiveForEntry = (entry: NoodleEntry) => {
+    const key = resolveEntryShopKey(entry);
+    if (key && shopIndex.byKey.has(key)) {
+      setSelectedEntry(null);
+      setArchiveShopKey(key);
+    }
+  };
+
+  const handleMergeDishAlias = async (
+    shopKey: string,
+    aliasDish: string,
+    targetCanonical: string
+  ) => {
+    await mergeShopDishAlias(shopKey, aliasDish, targetCanonical);
     await reloadData();
-    showToast(`已把「${place.title}」收进想吃清单！`);
+    showToast(`已将「${aliasDish}」合并归入「${targetCanonical}」（随时可撤销）`);
+  };
+
+  const handleUndoDishAlias = async (shopKey: string, aliasDish: string) => {
+    await undoShopDishAlias(shopKey, aliasDish);
+    await reloadData();
+    showToast(`已撤销「${aliasDish}」的别名合并`);
+  };
+
+  const handleDismissReminder = async (shopKey: string, entryId: string) => {
+    await dismissShopReminder(shopKey, entryId);
+    await reloadData();
+    showToast('已标记这条点单提醒「用过了」');
+  };
+
+  const handleSplitEntryFromShop = async (entryId: string) => {
+    await splitEntryFromShop(entryId);
+    await reloadData();
+    showToast('已拆出为独立记录，可在「待补位置」重新绑定正确分店');
+    if (cloudSession && !cloudSession.sessionLocked) {
+      scheduleBackgroundSync();
+    }
+  };
+
+  const handleLocationBackfilled = async (msg: string) => {
+    await reloadData();
+    showToast(msg);
     if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
@@ -743,8 +814,15 @@ export const App: React.FC = () => {
             token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
             localEntries={entries}
             wishes={wishes}
+            shopPrefs={shopPrefs}
+            allShops={shopIndex.allShops}
             onRatePlace={handleRateNearbyPlace}
-            onAddWishFromPlace={handleAddWishFromPlace}
+            onOpenWishEditor={handleOpenWishEditor}
+            onOpenShopArchive={(key) => setArchiveShopKey(key)}
+            onRepeatOrder={handleRepeatOrder}
+            onRateShopNewBowl={handleRateShopNewBowl}
+            onConvertWishToEntry={handleConvertWishToEntry}
+            onLocationBackfilled={handleLocationBackfilled}
             onSelectLocalEntry={(entry) => setSelectedEntry(entry)}
             onOpenAiAssistant={(loc) => {
               if (loc) setAiInitialLocation(loc);
@@ -765,6 +843,12 @@ export const App: React.FC = () => {
             section={activeTab === 'lists' ? 'lists' : 'profile'}
             entries={entries}
             wishes={wishes}
+            allShops={shopIndex.allShops}
+            userLocation={
+              aiInitialLocation ??
+              loadCachedNearbyState<NearbyPlace, ResolvedLocation>()?.location ??
+              null
+            }
             settings={settings}
             cloudSession={cloudSession}
             syncStatus={syncStatus}
@@ -773,10 +857,13 @@ export const App: React.FC = () => {
             trashCount={trashCount}
             publishedCount={contributions.filter((c) => !c.revokedAt && !c.pendingRevoke).length}
             onSelectEntry={(entry) => setSelectedEntry(entry)}
-            onAddWish={handleAddWish}
-            onToggleWish={handleToggleWish}
+            onOpenWishEditor={handleOpenWishEditor}
+            onToggleWishManual={handleToggleWishManual}
+            onUnlinkWish={handleUnlinkWish}
+            onRelinkWish={handleRelinkWish}
             onDeleteWish={handleDeleteWish}
             onConvertWishToEntry={handleConvertWishToEntry}
+            onOpenShopArchive={(key) => setArchiveShopKey(key)}
             onUpdateSettings={handleUpdateSettings}
             onOpenCloudModal={() => setCloudModalOpen(true)}
             onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
@@ -806,6 +893,10 @@ export const App: React.FC = () => {
                 !activeContributionFor(editingEntry.id)?.pendingRevoke
             )}
             prefill={formPrefill}
+            allEntries={entries}
+            wishes={wishes}
+            shopPrefs={shopPrefs}
+            onDismissReminder={handleDismissReminder}
             onClose={() => setFormOpen(false)}
             onSave={handleSaveEntry}
           />
@@ -815,6 +906,10 @@ export const App: React.FC = () => {
           <EntryDetailView
             entry={selectedEntry}
             contribution={activeContributionFor(selectedEntry.id)}
+            shopVisitCount={(() => {
+              const key = resolveEntryShopKey(selectedEntry);
+              return key ? (shopIndex.byKey.get(key)?.totalBowls ?? 0) : 0;
+            })()}
             onClose={() => setSelectedEntry(null)}
             onEdit={(entry) => {
               setEditingEntry(entry);
@@ -825,6 +920,38 @@ export const App: React.FC = () => {
             onOpenPoster={(entry) => setPosterEntry(entry)}
             onOpenPublish={(entry) => setPublishEntry(entry)}
             onUseAsTemplate={handleUseSampleAsTemplate}
+            onOpenShopArchive={handleOpenArchiveForEntry}
+          />
+        )}
+
+        {wishEditorOpen && (
+          <WishFormSheet
+            open={wishEditorOpen}
+            prefill={wishEditorPrefill}
+            existingWishes={wishes}
+            onClose={() => {
+              setWishEditorOpen(false);
+              setWishEditorPrefill(null);
+            }}
+            onSaveWish={handleSaveWishFromSheet}
+            onJumpToExistingWish={() => {
+              setActiveTab('lists');
+            }}
+          />
+        )}
+
+        {activeArchiveShop && (
+          <ShopArchiveSheet
+            shop={activeArchiveShop}
+            onClose={() => setArchiveShopKey(null)}
+            onSelectEntry={(entry) => setSelectedEntry(entry)}
+            onRepeatOrder={handleRepeatOrder}
+            onRateShopNewBowl={handleRateShopNewBowl}
+            onConvertWishToEntry={handleConvertWishToEntry}
+            onMergeDishAlias={handleMergeDishAlias}
+            onUndoDishAlias={handleUndoDishAlias}
+            onDismissReminder={handleDismissReminder}
+            onSplitEntry={handleSplitEntryFromShop}
           />
         )}
 
@@ -960,7 +1087,7 @@ export const App: React.FC = () => {
             onClose={() => setAiSheetOpen(false)}
             onSelectPlace={(place) => setAiDetailPlace(place)}
             onRatePlace={handleRateNearbyPlace}
-            onAddWishFromPlace={handleAddWishFromPlace}
+            onOpenWishEditor={handleOpenWishEditor}
             onShowToast={(m) => showToast(m)}
           />
         )}
@@ -976,13 +1103,25 @@ export const App: React.FC = () => {
             token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
             localEntries={entries}
             wishes={wishes}
+            shopAggregate={
+              shopIndex.allShops.find(
+                (s) =>
+                  (s.poiId && s.poiId === aiDetailPlace.id) ||
+                  s.shopName.trim() === aiDetailPlace.title.trim()
+              ) ?? null
+            }
             onClose={() => setAiDetailPlace(null)}
             onRatePlace={(place) => {
               setAiDetailPlace(null);
               setAiSheetOpen(false);
               handleRateNearbyPlace(place);
             }}
-            onAddWishFromPlace={handleAddWishFromPlace}
+            onOpenWishEditor={handleOpenWishEditor}
+            onOpenShopArchive={(key) => {
+              setAiDetailPlace(null);
+              setAiSheetOpen(false);
+              setArchiveShopKey(key);
+            }}
             onSelectLocalEntry={(entry) => {
               setAiDetailPlace(null);
               setAiSheetOpen(false);

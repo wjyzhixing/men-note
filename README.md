@@ -2,18 +2,18 @@
 
 <img src="public/favicon.svg" width="96" height="96" alt="麺と私 · 吃面手账 Logo" />
 
-# 麺と私 · 吃面手账（MenNote · v3.4）
+# 麺と私 · 吃面手账（MenNote · v3.5）
 
 **把热气腾腾的每一碗，写进生活里。**
 
 灵感来自电影《花束般的恋爱》中八谷绢的个人拉面博客《麺と女子大生》——<br/>
-一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **默认私密手账与显式面友短评隔离 · 多账号本地空间隔离 · Sync v2 版本冲突保护 · 30 天回收站 · 完整离线 ZIP（含照片）归档 · 站内交互地图与到达打烊提醒 · AI 严格条件选面** 于一体。
+一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **我的吃面足迹地图与手绘示意海报 · 保留收藏理由的智能想吃清单 · 老店复吃档案与私人点单提醒 · 默认私密手账与多账号隔离 · Sync v2 冲突保护 · 完整离线 ZIP 归档 · 站内路线与 AI 严格条件选面** 于一体。
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.4-E47D55?style=flat-square" alt="Version v3.4" />
+  <img src="https://img.shields.io/badge/Version-v3.5-E47D55?style=flat-square" alt="Version v3.5" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20TS-3B2F2A?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/Privacy-Default%20Private%20%2B%20Sync%20v2-4E7552?style=flat-square" alt="Privacy + Sync v2" />
-  <img src="https://img.shields.io/badge/AI-Strict%20Constraints%20%2B%20ETA-C65B32?style=flat-square" alt="AI Strict Constraints" />
+  <img src="https://img.shields.io/badge/v3.5-Footprint%20Map%20%2B%20Smart%20Wish%20%2B%20Shop%20Archive-4E7552?style=flat-square" alt="v3.5 Footprint + Wish + Archive" />
+  <img src="https://img.shields.io/badge/Privacy-Default%20Private%20%2B%20Sync%20v2-C65B32?style=flat-square" alt="Privacy + Sync v2" />
   <img src="https://img.shields.io/badge/Backup-Offline%20ZIP%20%2B%20SHA256-E2AC44?style=flat-square" alt="Offline ZIP Backup" />
   <img src="https://img.shields.io/badge/Cloud-Cloudflare%20D1%20%7C%20Sealos-D98892?style=flat-square" alt="Cloudflare | Sealos" />
 </p>
@@ -42,21 +42,39 @@
 
 ---
 
-## 📸 界面一览（v3.4 · iPhone 390×844 实机视口）
+## 📸 界面一览（v3.5 · iPhone 390×844 实机视口）
 
 <table>
   <tr>
     <td align="center" width="25%">
+      <img src="docs/screenshots/13-footprint-map.png" alt="我的吃面足迹地图（v3.5）" width="195" /><br/>
+      <sub><b>我的吃面足迹 (v3.5)</b> · 6 态筛选 · 视野统计 · 待补位置</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/14-footprint-poster.png" alt="足迹手绘示意海报（v3.5）" width="195" /><br/>
+      <sub><b>足迹手绘海报 (v3.5)</b> · 位置示意 · 隐去门牌与避雷店</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/15-smart-wish.png" alt="智能想吃清单（v3.5）" width="195" /><br/>
+      <sub><b>智能想吃清单 (v3.5)</b> · 推荐理由分栏 · 按店归组筛选</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/16-shop-archive.png" alt="老店复吃档案（v3.5）" width="195" /><br/>
+      <sub><b>老店复吃档案 (v3.5)</b> · 到店日数 · 同款比价 · 照上次点</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/02-nearby.png" alt="附近找面与附近想吃提醒（v3.5）" width="195" /><br/>
+      <sub><b>附近找面 (v3.5)</b> · 顶部分段切换 + 附近想吃横条提醒</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/09-entry-private.png" alt="照上次点与私人点单提醒（v3.5）" width="195" /><br/>
+      <sub><b>照上次点记面 (v3.5)</b> · 私密「下次记得」+ 打卡关联</sub>
+    </td>
+    <td align="center" width="25%">
       <img src="docs/screenshots/01-home.png" alt="日系暖纸手账首页（v3.4）" width="195" /><br/>
       <sub><b>面账首页 (v3.4)</b> · 示例隔离计 0 碗 · 真实同步态</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/09-entry-private.png" alt="默认私密记一碗（v3.4）" width="195" /><br/>
-      <sub><b>私密记一碗 (v3.4)</b> · 顶栏「仅自己可见」锁标</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="195" /><br/>
-      <sub><b>打卡海报工坊</b> · 花束手账 3:4 2x 高清 Canvas 海报</sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆（v3.4）" width="195" /><br/>
@@ -64,10 +82,6 @@
     </td>
   </tr>
   <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/02-nearby.png" alt="附近找面列表模式" width="195" /><br/>
-      <sub><b>附近找面列表</b> · 列表/地图切换 + 高德口碑实拍</sub>
-    </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/07-nearby-map.png" alt="附近地图找店" width="195" /><br/>
       <sub><b>附近地图找店</b> · 马卡龙底图 + 面碗气泡标点</sub>
@@ -79,6 +93,10 @@
     <td align="center" width="25%">
       <img src="docs/screenshots/08-place-route.png" alt="站内多模式路线规划与到达提醒（v3.4）" width="195" /><br/>
       <sub><b>站内路线与到达提醒 (v3.4)</b> · 4 模式折线 + 预计到店打烊提示</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="195" /><br/>
+      <sub><b>打卡海报工坊</b> · 花束手账 3:4 2x 高清 Canvas 海报</sub>
     </td>
   </tr>
   <tr>
@@ -103,10 +121,11 @@
 
 ---
 
-## ✨ 核心特性（v1.0 → v3.4 演进全览）
+## ✨ 核心特性（v1.0 → v3.5 演进全览）
 
 | 模块 | 版本 | 亮点细节 |
 | :--- | :--- | :--- |
+| **我的面馆地图（吃面足迹 / 智能想吃清单 / 老店复吃档案）** | `v3.5` | **F1 我的吃面足迹**：在「附近」顶栏新增 `附近找面 \| 我的足迹` 分段切换，聚合全量非自煮有效记录与待拔草心愿（按 `poiId` 严格区分同名不同分店），支持城市/月份（明确标注「本月」与「累计」）/6 态胶囊（`全部/想吃/吃过/必二刷/避雷/五星`，最近避雷覆盖历史五星角标）、缩放聚合标点、底部门店半屏卡左右切换、无 GPS 或离线自动降级列表、独立「待补位置」批量绑定与撤销、纯本地 Canvas **手绘足迹海报**（标注「位置示意」，默认隐藏门牌/定位/私人备注/避雷店且预览=导出）；**F2 智能想吃清单**：AI 卡片/门店详情/手动新增共用可编辑 `WishFormSheet`，自动带入建议点单与推荐理由（与用户备注分栏独立编辑），同店同款防重复提醒、同店不同款按店归组且地图仅占 1 点；「附近」半径内命中待拔草分店展示「附近/这个商圈有 N 家你想吃的店」快捷横条；打卡保存前提供「这次吃到了哪一碗」原子绑定（分别保留原想吃与实际点单），支持手动标已吃（不造虚构手账）、撤销关联不删手账及删/恢复手账的 `entry_removed` 生命周期；**F3 老店复吃档案**：从详情店名、足迹卡片、门店详情个人摘要与「常去面馆」进入「我在这家吃过」，按唯一日期统计到店日数（同日 2 碗计 1 到店日），支持「照上次点」精准预填、独立私人「下次记得」点单提醒（仅本人可见、打卡时浮现并可标「用过了」）、店内面单手动合并别名与撤销、≥2 条记录评分折线图及严格同规格涨跌价对比 |
 | **可靠与安心（隐私边界 / 多账号隔离 / Sync v2 / 回收站 / 完整 ZIP / AI 严格条件与到达提醒）** | `v3.4` | **R1 隐私隔离**：新建手账默认「仅自己可见」，公开评价拆分为独立 `public_contributions` 快照（支持「仅贡献评分」与「140 字短评 + 最多 1 张独立公开副本图」+ 实时预览 + 随时/离线优先撤回 + 私密照片 Bearer 鉴权）；**R2 空间隔离**：IndexedDB 升级 Dexie v4 按 `origin::userId / guest` 物理隔离，支持游客→首登幂等选择性合并、退出保留锁定或清空缓存及跨标签页 `BroadcastChannel` 切换；**R3 Sync v2**：服务端单调 `change_seq`、`opId` 幂等、`baseVersion` 冲突弹窗三选一、`localRev` 防并发图传覆盖及 7 种真实同步态；**R4 示例隔离**：示例手账彻底退出计数/花费/红黑榜/同步与备份并支持「用它作模板」；**R5 30 天回收站**：软删除 + Toast 一键撤销 + 恢复默认私密 + 彻底删除防复活墓碑；**R6 离线完整 ZIP**：`fflate` + SHA-256 去重媒体打包、缺图预警、防篡改校验与导入前差异预演；**R7 严控 AI & 到达 ETA**：否定优先解析（「不吃辣」绝不误触发辣店）、硬/软条件拆分 `verified / pending` 分组、实测步行路线核验与单操作放宽建议，门店路线卡实时计算预计到达时间并提示临近打烊/午休/跨午夜 |
 | **可选百度 LBS v3 多源口碑融合（按地区门控）** | `v3.3` | 接入 **百度地图 Place v3 周边搜索与单店补全**（融合百度评分、评论数、参考人均、营业时间与详情直达，Cloudflare Worker 与 Node/Sealos 双端对齐），并通过 `BAIDU_ENABLED=1` 环境变量门控开关实现按部署环境按需开启——海外 Cloudflare 节点默认静默关闭且页面不渲染百度模块，国内直连节点开启即可无感升级三源口碑对照 |
 | **站内交互地图与多模式路线规划** | `v3.2` | 接入 **高德 JS API 2.0 马卡龙暖色调底图**（经 Worker `/_AMapService/*` 官方安全代理注入 `jscode`，安全密钥绝不暴露前端）；「附近找面」支持 **列表 / 地图双视图切换**（手账风面碗气泡标点 + 底部迷你店铺卡，零额外 POI 配额）；门店详情内嵌 **步行 / 骑行 / 公交地铁 / 驾车** 站内路线规划（腾讯主通道 + 高德兜底 + 边缘/前端双层缓存），直观呈现耗时、票价、地铁出入口、地图路径折线与逐段文字指引 |
@@ -180,26 +199,27 @@ flowchart LR
 
 ---
 
-## 🏗️ 离线优先 + 空间隔离 + 双云同构架构（v3.4）
+## 🏗️ 离线优先 + 空间隔离 + 双云同构架构（v3.5）
 
-同一套前端 PWA（IndexedDB Dexie v4 多账号空间隔离 + Workbox）与同构 Hono REST API（Sync v2 + `public_contributions` 公开快照隔离），同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
+同一套前端 PWA（IndexedDB Dexie v5 多账号空间隔离 + 本地统一门店索引 `shopIndex` + Workbox）与同构 Hono REST API（Sync v2 + `public_contributions` 公开快照隔离），同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
 
 ```mermaid
 flowchart TD
     subgraph Client["📱 iPhone Safari / PWA（离线优先 · 多账号隔离）"]
         UI["React 19 + TypeScript + Tailwind v4<br/>站酷快乐体异步分包 + 5 栏对称底导 + AuthImage"]
-        IDB["IndexedDB (Dexie.js v4 · spaceId 物理隔离)<br/>spaceEntries · spaceWishes · syncOps · conflicts · drafts"]
+        IDB["IndexedDB (Dexie.js v5 · spaceId 物理隔离)<br/>spaceEntries · spaceWishes · shopPrefs · syncOps · conflicts"]
+        IDX["本地门店索引引擎 (shopIndex.ts)<br/>F1 足迹聚合 · F2 附近想吃/防重 · F3 复吃档案/同款比价"]
         SW["Workbox Service Worker<br/>离线 App Shell · 字体分包 · 仅缓存 pub-* 公开图"]
         Backup["离线完整 ZIP 归档 (fflate + SHA-256)<br/>去重媒体打包 · 差异预演恢复 · 隔离暂存"]
         Sync["Sync v2 引擎 (change_seq / opId / localRev) + SSE AI 客户端"]
     end
 
-    UI --> IDB & Backup & Sync
+    UI --> IDB & IDX & Backup & Sync
     SW -.离线缓存静态资源/字体.-> UI
 
     subgraph ServerB["☁️ 主开发架构：Cloudflare Workers 全家桶"]
         CFWorker["Cloudflare Workers + Hono<br/>/api/sync/v2 · /api/contributions · /api/uploads(鉴权) · /api/places · /api/ai"]
-        D1["Cloudflare D1 (SQLite · 0001~0003 增量迁移)<br/>users · entries · wishes · media_blobs · public_contributions · sync_counters"]
+        D1["Cloudflare D1 (SQLite · 0001~0004 增量迁移)<br/>users · entries · wishes · media_blobs · public_contributions · sync_counters"]
         WAI["Cloudflare Workers AI<br/>Qwen3-30B-A3B (10k Neurons/日兜底)"]
         CFWorker --> D1 & WAI
     end
@@ -228,10 +248,15 @@ flowchart TD
 men-note/
 ├── src/                               # 前端 React 19 + TypeScript PWA
 │   ├── components/
-│   │   ├── AiNoodleSheet.tsx          # v3.0–3.4 AI 选面小助手（R7 可编辑硬/软条件 + 核验/待确认分组）
-│   │   ├── PlaceDetailSheet.tsx       # v2.1–3.4 店铺探店档案（实拍画廊 + 站内地图路线 + 双平台口碑）
+│   │   ├── FootprintView.tsx          # v3.5 F1 我的吃面足迹（城市/月份/6态筛选 + 地图/列表等价 + 半屏卡）
+│   │   ├── LocationBackfillModal.tsx  # v3.5 F1 待补位置批量绑定与撤销弹窗
+│   │   ├── FootprintPosterModal.tsx   # v3.5 F1 纯本地 Canvas 手绘位置示意足迹海报（默认隐私保护）
+│   │   ├── WishFormSheet.tsx          # v3.5 F2 共用可编辑想吃小卡（理由与备注分栏 + 防重 + 搜分店）
+│   │   ├── ShopArchiveSheet.tsx       # v3.5 F3 老店复吃档案（到店日数 + 照上次点 + 面单别名 + 趋势图）
+│   │   ├── AiNoodleSheet.tsx          # v3.0–3.5 AI 选面小助手（R7 硬/软条件 + 智能收藏带入理由）
+│   │   ├── PlaceDetailSheet.tsx       # v2.1–3.5 店铺探店档案（个人到店摘要 + 站内路线 + 双平台口碑）
 │   │   ├── PlaceRoutePanel.tsx        # v3.2–3.4 站内多模式路线规划 + 预计到达时间与打烊/午休提醒
-│   │   ├── NoodleMapView.tsx          # v3.2 手账风高德 2.0 交互地图组件（马卡龙底图 + 面碗标点 + 折线）
+│   │   ├── NoodleMapView.tsx          # v3.2–3.5 高德 2.0 交互地图（附近找店 + 足迹状态标点/缩放聚合）
 │   │   ├── PublishReviewSheet.tsx     # v3.4 显式发布面友评价抽屉（仅评分 / 140字短评 + 0~1 图预览）
 │   │   ├── PrivacyReviewsModal.tsx    # v3.4 隐私与已发布管理（旧版暂停清单 + 单条/批量撤回）
 │   │   ├── TrashModal.tsx             # v3.4 30 天回收站（剩余天数、恢复私密、二次确认彻底删除）
@@ -241,41 +266,42 @@ men-note/
 │   │   ├── AuthImage.tsx              # v3.4 私密手账照片 Bearer 鉴权与内存 Blob 清理组件
 │   │   ├── ErrorBoundary.tsx          # v3.1 暖纸风全局错误兜底恢复页
 │   │   ├── BottomNav.tsx              # 5 栏对称底部导航（面账 / 附近 / + 记一碗 / 清单 / 我的）
-│   │   ├── EntryFormSheet.tsx         # 记一碗表单（默认「仅自己可见」锁标 + 选附近面馆 + 空间草稿）
-│   │   ├── EntryDetailView.tsx        # 博客风详情页（含分享给面友入口、示例作模板与移入回收站）
+│   │   ├── EntryFormSheet.tsx         # 记一碗表单（私密锁标 + 私人点单提醒 + 份量规格 + 打卡关联心愿）
+│   │   ├── EntryDetailView.tsx        # 博客风详情页（店名直达老店档案 + 分享给面友 + 移入回收站）
 │   │   ├── PosterStudioModal.tsx      # 3 套 2x 高清 Canvas 打卡海报工坊
 │   │   ├── CloudAccountModal.tsx      # 跨手机云端账号、7 态同步状态与锁定/清空退出管理
 │   │   └── icons/NoodleIcons.tsx      # 全套定制手绘 SVG 图标与橡皮印章
 │   ├── pages/
 │   │   ├── JournalHome.tsx            # 面账首页（示例隔离计数 + 真实同步胶囊 + 手账流/拍立得墙）
-│   │   ├── NearbyPage.tsx             # 附近找面雷达（列表/地图双视图 + 会话缓存 + 高德口碑）
-│   │   └── PavilionPage.tsx           # 想吃清单 + 我的面食小馆（真实统计 / 隐私 / 回收站 / ZIP 备份）
-│   ├── db/                            # Dexie IndexedDB v4 多账号隔离空间与示例数据
+│   │   ├── NearbyPage.tsx             # 附近找面 | 我的足迹双模式 + 附近想吃横条提醒
+│   │   └── PavilionPage.tsx           # 智能想吃清单 + 常去面馆/红黑榜 + 我的面食小馆（隐私/回收站/ZIP）
+│   ├── db/                            # Dexie IndexedDB v5 多账号隔离空间、原子心愿绑定与 shopPrefs
 │   ├── services/                      # api.ts · sync.ts（Sync v2 引擎）· ai.ts（SSE 流式解析）
-│   └── utils/                         # backup.ts（fflate ZIP）· openHours.ts（ETA 打烊）· authMedia.ts · stats.ts
+│   └── utils/                         # shopIndex.ts（F1/F2/F3 统一门店索引）· backup.ts · openHours.ts · authMedia.ts
 ├── worker/                            # Cloudflare Workers + D1 + Workers AI 主后端
 │   ├── migrations/
 │   │   ├── 0001_init.sql              # 基础用户、手账、清单、照片表结构
 │   │   ├── 0002_places_and_reviews.sql # 增量迁移：POI 关联与评价索引
-│   │   └── 0003_v34_reliability.sql   # v3.4 增量迁移：public_contributions / Sync v2 游标 / 30 天回收站 / 媒体可见性
+│   │   ├── 0003_v34_reliability.sql   # v3.4 增量迁移：public_contributions / Sync v2 游标 / 30 天回收站 / 媒体可见性
+│   │   └── 0004_v35_footprint_wish_archive.sql # v3.5 增量迁移：城市/时刻/规格/私人提醒/心愿理由与完成状态
 │   └── src/
 │       ├── index.ts                   # Hono 路由（Auth / Sync v2 / Contributions / Media 鉴权 / Places / AI SSE）
-│       ├── contributions.ts           # v3.4 独立公开快照发布、克隆公开图与撤回逻辑
-│       ├── syncV2.ts                  # v3.4 单调 change_seq、opId 幂等、版本冲突检测与永久墓碑
+│       ├── contributions.ts           # v3.4 独立公开快照发布、克隆公开图与撤回逻辑（零私人提醒泄露）
+│       ├── syncV2.ts                  # v3.4–3.5 单调 change_seq、opId 幂等、版本冲突检测与 v3.5 字段同步
 │       ├── storage.ts                 # v3.4 私密/公开媒体隔离存储与撤回即刻 410
 │       ├── places.ts                  # 腾讯 LBS + 高德 v5 + 可选百度 v3（BAIDU_ENABLED=1 门控）
 │       └── ai/                        # v3.0–3.4 Workflow + Tools 引擎（constraints / types / prompts / llm / tools / workflow）
-├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker，含 v34.ts 全量对齐）
-├── tests/                             # Vitest 自动化测试（v34-rules.test.ts + v34-integration.test.ts）
+├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker，含 v3.4–3.5 全量对齐）
+├── tests/                             # Vitest 自动化测试（24 项：v34-rules / v34-integration / v35-shop-index / v35-storage-sync）
 ├── scripts/
 │   └── backup-d1.sh                   # Cloudflare D1 一键本地备份脚本（自动保留近 30 份）
 ├── docs/
-│   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v3.4）
-│   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 可靠与安心迭代完整规格说明书
+│   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v3.5）
+│   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 完整产品规格说明书
 │   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
 │   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
-│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v3.4）
-│   └── screenshots/                   # 12 张 390×844 移动端实机界面截图（v3.4）
+│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v3.5）
+│   └── screenshots/                   # 16 张 390×844 移动端实机界面截图（v3.5）
 ├── wrangler.toml                      # Cloudflare Workers + Assets + D1 + Workers AI 配置
 ├── Dockerfile                         # 多阶段精简 node:22-alpine 镜像
 └── .github/workflows/

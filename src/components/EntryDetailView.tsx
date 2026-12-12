@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
+  Bell,
   Check,
   ChevronLeft,
+  ChevronRight,
   Copy,
   Edit3,
   Globe,
@@ -36,23 +38,27 @@ import { RadarChart } from './RadarChart';
 interface EntryDetailViewProps {
   entry: NoodleEntry | null;
   contribution?: PublicContribution | null;
+  shopVisitCount?: number;
   onClose: () => void;
   onEdit: (entry: NoodleEntry) => void;
   onDelete: (id: string) => void;
   onOpenPoster: (entry: NoodleEntry) => void;
   onOpenPublish?: (entry: NoodleEntry) => void;
   onUseAsTemplate?: (entry: NoodleEntry) => void;
+  onOpenShopArchive?: (entry: NoodleEntry) => void;
 }
 
 export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
   entry,
   contribution,
+  shopVisitCount = 0,
   onClose,
   onEdit,
   onDelete,
   onOpenPoster,
   onOpenPublish,
   onUseAsTemplate,
+  onOpenShopArchive,
 }) => {
   const [activePhoto, setActivePhoto] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -237,16 +243,41 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                     {entry.noodleName}
                   </h1>
                   <div className="mt-1.5 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-[#8C7C72]">
-                    <span className="inline-flex items-center gap-1">
-                      {entry.isHomemade ? (
-                        <Home size={13} className="text-[#E47D55]" />
-                      ) : (
+                    {!entry.isHomemade && !entry.isSample && onOpenShopArchive ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenShopArchive(entry)}
+                        className="inline-flex items-center gap-1 text-[#C65B32] font-semibold underline decoration-[#E8C5B0] underline-offset-2 active:opacity-75"
+                      >
                         <MapPin size={13} className="text-[#E47D55]" />
-                      )}
-                      {entry.shopName}
-                    </span>
-                    {typeof entry.price === 'number' && entry.price > 0 && (
-                      <span className="font-mono-receipt text-[#6B5B53]">¥{entry.price}</span>
+                        <span>{entry.shopName}</span>
+                        {shopVisitCount > 0 && (
+                          <span className="no-underline rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-1.5 py-0 text-[10px] text-[#C65B32]">
+                            档案·{shopVisitCount}碗
+                          </span>
+                        )}
+                        <ChevronRight size={12} />
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        {entry.isHomemade ? (
+                          <Home size={13} className="text-[#E47D55]" />
+                        ) : (
+                          <MapPin size={13} className="text-[#E47D55]" />
+                        )}
+                        {entry.shopName}
+                      </span>
+                    )}
+                    {typeof entry.price === 'number' && entry.price >= 0 && (
+                      <span className="font-mono-receipt text-[#6B5B53]">
+                        ¥{entry.price}
+                        {entry.portionSize ? ` · ${entry.portionSize}` : ''}
+                      </span>
+                    )}
+                    {entry.portionSize && entry.price === undefined && (
+                      <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5 text-[10.5px] text-[#6B5B53]">
+                        {entry.portionSize}
+                      </span>
                     )}
                     <span
                       className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold border"
@@ -357,6 +388,19 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                   <p className="text-[14.5px] leading-[1.85] text-[#4A3D36] whitespace-pre-wrap">
                     {entry.note}
                   </p>
+                </div>
+              )}
+
+              {/* F3 Private Next-Order Reminder (strictly private, never published) */}
+              {entry.nextOrderReminder?.trim() && (
+                <div className="rounded-2xl bg-[#FFF8EB] border border-[#F0D6A8] px-3 py-2.5 text-xs text-[#8A5A12] flex items-start gap-2">
+                  <Bell size={14} className="shrink-0 mt-0.5 text-[#D48A1F]" />
+                  <div>
+                    <div className="font-bold">
+                      下次记得（仅自己可见 · {entry.reminderScope === 'shop' ? '整家店' : '这款面'}）
+                    </div>
+                    <p className="mt-0.5 leading-relaxed text-[#5A4B43]">{entry.nextOrderReminder}</p>
+                  </div>
                 </div>
               )}
 

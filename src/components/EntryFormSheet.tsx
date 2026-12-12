@@ -1,13 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
+  BookmarkCheck,
   Camera,
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Home,
   Lock,
   MapPin,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   X,
@@ -25,14 +29,24 @@ import {
   type NoodleCategory,
   type NoodleEntry,
   type RevisitChoice,
+  type ShopPrefRecord,
   type StampId,
   type SubScores,
   type WeatherType,
+  type WishItem,
 } from '../types/noodle';
 import { loadDraft, saveDraft } from '../db/database';
 import { apiNearbyPlaces, apiRegeoLocation } from '../services/api';
 import { compressImageFile } from '../utils/image';
 import { formatDistance, getCurrentGpsPosition } from '../utils/location';
+import {
+  buildShopIndex,
+  extractCityLabel,
+  findPendingWishesForShop,
+  isGenericWishDish,
+  PORTION_SIZE_PRESETS,
+  resolveEntryShopKey,
+} from '../utils/shopIndex';
 import { AuthImage } from './AuthImage';
 import { BowlRatingInput } from './BowlRatingInput';
 import { CategoryArtIcon, RubberStamp, WeatherArtIcon } from './icons/NoodleIcons';
@@ -44,9 +58,18 @@ export interface EntryFormPrefill {
   note?: string;
   poiId?: string;
   shopAddress?: string;
+  shopCity?: string;
   shopLat?: number;
   shopLng?: number;
+  portionSize?: string;
   fromWishId?: string;
+  repeatHint?: {
+    previousPrice?: number;
+    previousScore: number;
+    previousNote?: string;
+    previousDate: string;
+    previousPortionSize?: string;
+  };
 }
 
 interface EntryFormSheetProps {
@@ -54,8 +77,12 @@ interface EntryFormSheetProps {
   editingEntry: NoodleEntry | null;
   isPublished?: boolean;
   prefill?: EntryFormPrefill | null;
+  allEntries?: NoodleEntry[];
+  wishes?: WishItem[];
+  shopPrefs?: ShopPrefRecord[];
+  onDismissReminder?: (shopKey: string, entryId: string) => Promise<void>;
   onClose: () => void;
-  onSave: (entry: NoodleEntry, fromWishId?: string) => Promise<void>;
+  onSave: (entry: NoodleEntry, linkedWishId?: string) => Promise<void>;
 }
 
 function getTodayStr(): string {
@@ -78,6 +105,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   editingEntry,
   isPublished = false,
   prefill,
+  allEntries = [],
+  wishes = [],
+  shopPrefs = [],
+  onDismissReminder,
   onClose,
   onSave,
 }) => {
@@ -108,8 +139,15 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   const [useFilmFilter, setUseFilmFilter] = useState(true);
   const [poiId, setPoiId] = useState<string | undefined>(undefined);
   const [shopAddress, setShopAddress] = useState<string | undefined>(undefined);
+  const [shopCity, setShopCity] = useState<string>('');
   const [shopLat, setShopLat] = useState<number | undefined>(undefined);
   const [shopLng, setShopLng] = useState<number | undefined>(undefined);
+  const [eatenTime, setEatenTime] = useState<string>('');
+  const [portionSize, setPortionSize] = useState<string>('');
+  const [nextOrderReminder, setNextOrderReminder] = useState<string>('');
+  const [reminderScope, setReminderScope] = useState<'dish' | 'shop'>('dish');
+  const [selectedWishId, setSelectedWishId] = useState<string | undefined>(undefined);
+  const [locallyDismissedIds, setLocallyDismissedIds] = useState<string[]>([]);
 
   const [pickingNearby, setPickingNearby] = useState(false);
   const [nearbyLoading, setNearbyLoading] = useState(false);
@@ -151,14 +189,21 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
       setUseFilmFilter(editingEntry.useFilmFilter);
       setPoiId(editingEntry.poiId);
       setShopAddress(editingEntry.shopAddress);
+      setShopCity(extractCityLabel(editingEntry.shopCity, editingEntry.shopAddress));
       setShopLat(editingEntry.shopLat);
       setShopLng(editingEntry.shopLng);
+      setEatenTime(editingEntry.eatenTime ?? '');
+      setPortionSize(editingEntry.portionSize ?? '');
+      setNextOrderReminder(editingEntry.nextOrderReminder ?? '');
+      setReminderScope(editingEntry.reminderScope ?? 'dish');
+      setSelectedWishId(undefined);
+      setLocallyDismissedIds([]);
       setPickingNearby(false);
       setShowDetails(true);
       return;
     }
 
-    // Fresh create mode (optionally prefilled from Wish List, Nearby Place, or Sample Template)
+    // Fresh create mode (optionally prefilled from Wish List, Nearby Place, F3 Repeat Order, or Sample Template)
     setNoodleName(prefill?.noodleName ?? '');
     setShopName(prefill?.shopName ?? '');
     setIsHomemade(false);
@@ -171,6 +216,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setTags([]);
     setPriceStr('');
     setEatenAt(getTodayStr());
+    setEatenTime('');
+    setPortionSize(prefill?.portionSize ?? '');
+    setNextOrderReminder('');
+    setReminderScope('dish');
     setWeather('sunny');
     setCompanion('solo');
     setNote(prefill?.note ?? '');
@@ -178,8 +227,11 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setUseFilmFilter(true);
     setPoiId(prefill?.poiId);
     setShopAddress(prefill?.shopAddress);
+    setShopCity(extractCityLabel(prefill?.shopCity, prefill?.shopAddress));
     setShopLat(prefill?.shopLat);
     setShopLng(prefill?.shopLng);
+    setSelectedWishId(prefill?.fromWishId);
+    setLocallyDismissedIds([]);
     setPickingNearby(false);
     setShowDetails(true);
 
@@ -256,6 +308,70 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     shopLat,
     shopLng,
   ]);
+
+  // F3: Active private "下次记得" reminders for the current shop/dish
+  const currentShopReminders = useMemo(() => {
+    if (!open || isHomemade || (!poiId && !shopName.trim()) || allEntries.length === 0) {
+      return { shopKey: null as string | null, items: [] as Array<{ entryId: string; text: string; scope: 'shop' | 'dish'; dishName: string; eatenAt: string }> };
+    }
+    const probeKey = resolveEntryShopKey({
+      id: 'probe',
+      noodleName,
+      shopName: shopName.trim(),
+      isHomemade: false,
+      category,
+      overallScore,
+      revisit,
+      tags: [],
+      eatenAt,
+      note: '',
+      photos: [],
+      useFilmFilter: true,
+      poiId,
+      shopAddress,
+      shopCity,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    if (!probeKey) return { shopKey: null, items: [] };
+    const idx = buildShopIndex(allEntries, [], shopPrefs);
+    const agg = idx.byKey.get(probeKey);
+    if (!agg) return { shopKey: probeKey, items: [] };
+
+    const cleanDish = noodleName.trim().toLowerCase();
+    const filtered = agg.activeReminders.filter((r) => {
+      if (editingEntry && r.entryId === editingEntry.id) return false;
+      if (locallyDismissedIds.includes(r.entryId)) return false;
+      if (r.scope === 'shop') return true;
+      if (!cleanDish) return true;
+      return r.dishName.trim().toLowerCase() === cleanDish;
+    });
+    return { shopKey: probeKey, items: filtered };
+  }, [
+    open,
+    isHomemade,
+    poiId,
+    shopName,
+    noodleName,
+    category,
+    overallScore,
+    revisit,
+    eatenAt,
+    shopAddress,
+    shopCity,
+    allEntries,
+    shopPrefs,
+    editingEntry,
+    locallyDismissedIds,
+  ]);
+
+  // F2: Pending wishes at this shop for "这次吃到了哪一碗" confirmation
+  const matchingPendingWishes = useMemo(() => {
+    if (!open || editingEntry || isHomemade || (!poiId && !shopName.trim())) {
+      return { exactMatches: [] as WishItem[], nameOnlyMatches: [] as WishItem[] };
+    }
+    return findPendingWishesForShop(wishes, { poiId, shopName: shopName.trim() });
+  }, [open, editingEntry, isHomemade, poiId, shopName, wishes]);
 
   if (!open) return null;
 
@@ -387,6 +503,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setShopName(p.title);
     setPoiId(p.id);
     setShopAddress(p.address);
+    setShopCity(extractCityLabel(p.city, p.address));
     setShopLat(p.location.lat);
     setShopLng(p.location.lng);
     setPickingNearby(false);
@@ -449,8 +566,14 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         useFilmFilter,
         poiId: isHomemade ? undefined : poiId,
         shopAddress: isHomemade ? undefined : shopAddress,
+        shopCity: isHomemade ? undefined : extractCityLabel(shopCity, shopAddress) || undefined,
         shopLat: isHomemade ? undefined : shopLat,
         shopLng: isHomemade ? undefined : shopLng,
+        eatenTime: eatenTime.trim() || undefined,
+        portionSize: portionSize.trim() || undefined,
+        nextOrderReminder: nextOrderReminder.trim() || undefined,
+        reminderScope: nextOrderReminder.trim() ? reminderScope : undefined,
+        customShopKey: editingEntry?.customShopKey,
         isPublicReview: false, // R1: Strictly private on create/edit; public publishing is explicit in detail view
         isSample: false,
         serverVersion: editingEntry?.serverVersion,
@@ -458,7 +581,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         createdAt: editingEntry?.createdAt ?? now,
         updatedAt: now,
       };
-      await onSave(entry, prefill?.fromWishId);
+      await onSave(entry, editingEntry ? undefined : selectedWishId);
       if (!editingEntry) {
         await saveDraft(null);
       }
@@ -775,6 +898,67 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
               </div>
             </div>
 
+            {/* F3 Repeat-Order Reference Hint (AC17: read-only reference, never pre-fills score/note) */}
+            {prefill?.repeatHint && !editingEntry && (
+              <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2.5 text-[11.5px] text-[#6B5B53] space-y-1">
+                <div className="flex items-center justify-between flex-wrap gap-1.5">
+                  <span className="inline-flex items-center gap-1 font-bold text-[#3B2F2A] whitespace-nowrap">
+                    <RotateCcw size={12} className="text-[#E47D55]" />
+                    照上次点参考（{prefill.repeatHint.previousDate}）
+                  </span>
+                  <span className="font-mono-receipt text-[11px] text-[#C65B32] whitespace-nowrap">
+                    上次 {prefill.repeatHint.previousScore.toFixed(1)} 分
+                    {typeof prefill.repeatHint.previousPrice === 'number'
+                      ? ` · ¥${prefill.repeatHint.previousPrice}`
+                      : ''}
+                    {prefill.repeatHint.previousPortionSize
+                      ? ` · ${prefill.repeatHint.previousPortionSize}`
+                      : ''}
+                  </span>
+                </div>
+                {prefill.repeatHint.previousNote && (
+                  <p className="text-[11px] text-[#8C7C72] truncate">
+                    上次笔记：{prefill.repeatHint.previousNote}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* F3 Private "下次记得" Reminder displayed right above score input */}
+            {currentShopReminders.items.length > 0 && currentShopReminders.shopKey && (
+              <div className="rounded-2xl bg-[#FFF8EB] border border-[#F0D6A8] p-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9A6510]">
+                  <Bell size={12} className="text-[#D48A1F]" />
+                  <span>上次留给自己的小提醒（仅本人可见）</span>
+                </div>
+                {currentShopReminders.items.map((rem) => (
+                  <div
+                    key={rem.entryId}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-[#FFFDF9] border border-[#F2E2B6] px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#3B2F2A]">{rem.text}</span>
+                      <span className="ml-1.5 text-[10px] text-[#9A8B81]">
+                        ({rem.scope === 'shop' ? '整店' : rem.dishName} · {rem.eatenAt})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setLocallyDismissedIds((prev) => [...prev, rem.entryId]);
+                        if (onDismissReminder && currentShopReminders.shopKey) {
+                          await onDismissReminder(currentShopReminders.shopKey, rem.entryId);
+                        }
+                      }}
+                      className="shrink-0 rounded-full bg-[#EEF4EE] border border-[#CBE0CD] px-2 py-0.5 text-[10.5px] font-bold text-[#4E7552] active:scale-95"
+                    >
+                      用过了
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Overall Score */}
             <BowlRatingInput value={overallScore} onChange={setOverallScore} />
 
@@ -982,7 +1166,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                   </div>
                 </div>
 
-                {/* Date, Price, Weather, Companion */}
+                {/* Date, Time, Price, Portion Size, City */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-[#3B2F2A] mb-1.5">吃面日期</label>
@@ -1009,6 +1193,116 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* v3.5 F3 Portion Spec, Optional Meal Time & City */}
+                <div className="space-y-2.5">
+                  <div>
+                    <span className="block text-xs font-bold text-[#3B2F2A] mb-1.5">
+                      份量规格 <span className="font-normal text-[#8C7C72]">（选填，用于老店同款比价）</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {PORTION_SIZE_PRESETS.map((spec) => {
+                        const active = portionSize === spec;
+                        return (
+                          <button
+                            key={spec}
+                            type="button"
+                            onClick={() => setPortionSize(active ? '' : spec)}
+                            className={`rounded-full px-3 py-1 text-xs border transition-colors ${
+                              active
+                                ? 'bg-[#FDF0E9] border-[#E47D55] text-[#C65B32] font-bold'
+                                : 'bg-[#FAF6F0] border-[#EAE0D2] text-[#6B5B53]'
+                            }`}
+                          >
+                            {spec}
+                          </button>
+                        );
+                      })}
+                      <input
+                        type="text"
+                        value={
+                          PORTION_SIZE_PRESETS.includes(portionSize as (typeof PORTION_SIZE_PRESETS)[number])
+                            ? ''
+                            : portionSize
+                        }
+                        onChange={(e) => setPortionSize(e.target.value)}
+                        placeholder="其他规格…"
+                        className="flex-1 min-w-[90px] rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-1 text-xs text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#3B2F2A] mb-1 inline-flex items-center gap-1">
+                        <Clock size={11} className="text-[#8C7C72]" />
+                        用餐时刻（选填）
+                      </label>
+                      <input
+                        type="time"
+                        value={eatenTime}
+                        onChange={(e) => setEatenTime(e.target.value)}
+                        className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-1.5 text-[14px] text-[#3B2F2A] focus:outline-none focus:border-[#E47D55]"
+                      />
+                    </div>
+                    {!isHomemade && (
+                      <div>
+                        <label className="block text-xs font-bold text-[#3B2F2A] mb-1">
+                          所在城市（选填）
+                        </label>
+                        <input
+                          type="text"
+                          value={shopCity}
+                          onChange={(e) => setShopCity(e.target.value)}
+                          placeholder="如：上海"
+                          className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-1.5 text-[14px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* v3.5 F3 Private Next-Order Reminder (independent from note, NEVER published!) */}
+                {!isHomemade && (
+                  <div className="rounded-2xl bg-[#FFFDF9] border border-[#EFE2CE] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-[#3B2F2A] inline-flex items-center gap-1">
+                        <Bell size={12} className="text-[#E47D55]" />
+                        下次记得（私人点单提醒）
+                      </label>
+                      <div className="inline-flex rounded-full bg-[#FAF6F0] border border-[#EAE0D2] p-0.5 text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() => setReminderScope('dish')}
+                          className={`rounded-full px-2 py-0.5 font-semibold ${
+                            reminderScope === 'dish' ? 'bg-[#E47D55] text-white' : 'text-[#8C7C72]'
+                          }`}
+                        >
+                          这款面
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReminderScope('shop')}
+                          className={`rounded-full px-2 py-0.5 font-semibold ${
+                            reminderScope === 'shop' ? 'bg-[#E47D55] text-white' : 'text-[#8C7C72]'
+                          }`}
+                        >
+                          整家店
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={nextOrderReminder}
+                      onChange={(e) => setNextOrderReminder(e.target.value)}
+                      placeholder="例如：面选偏硬、少咸、记得单加半颗糖心蛋…"
+                      className="w-full rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 text-[14px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+                    />
+                    <p className="text-[10.5px] text-[#8C7C72]">
+                      仅保存在本机与你的私密云端，绝不会随面友评价公开发布。
+                    </p>
+                  </div>
+                )}
 
                 <div>
                   <span className="block text-xs font-bold text-[#3B2F2A] mb-2">当日天气</span>
@@ -1079,6 +1373,71 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
               </div>
             )}
           </section>
+
+          {/* F2 AC16: "这次吃到了哪一碗" Check-in Wish Linker */}
+          {!editingEntry &&
+            !isHomemade &&
+            (matchingPendingWishes.exactMatches.length > 0 ||
+              matchingPendingWishes.nameOnlyMatches.length > 0) && (
+              <section className="paper-card rounded-[20px] p-3.5 space-y-2 border-[#F2DFA8] bg-[#FFFDF7]">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#8A5A12]">
+                  <BookmarkCheck size={14} className="text-[#E2AC44]" />
+                  <span>这次吃到了清单里的哪一碗？（可跳过）</span>
+                </div>
+                <div className="space-y-1.5">
+                  {[
+                    ...matchingPendingWishes.exactMatches.map((w) => ({ w, nameOnly: false })),
+                    ...matchingPendingWishes.nameOnlyMatches.map((w) => ({ w, nameOnly: true })),
+                  ].map(({ w, nameOnly }) => {
+                    const active = selectedWishId === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => setSelectedWishId(active ? undefined : w.id)}
+                        className={`w-full rounded-xl px-3 py-2 text-left border flex items-center justify-between gap-2 text-xs transition-colors ${
+                          active
+                            ? 'bg-[#EEF4EE] border-[#7F9E82] text-[#3B5F40]'
+                            : 'bg-[#FFFDF9] border-[#EAE0D2] text-[#5A4B43]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">
+                            {isGenericWishDish(w.recommendedNoodle)
+                              ? `${w.shopName}（未指定面名）`
+                              : w.recommendedNoodle}
+                            {nameOnly && (
+                              <span className="ml-1.5 rounded-full bg-[#FFF7E0] px-1.5 py-0.5 text-[9.5px] font-medium text-[#9A6510]">
+                                同名待确认分店
+                              </span>
+                            )}
+                          </div>
+                          {(w.recommendReason || w.memo) && (
+                            <p className="text-[10.5px] text-[#8C7C72] truncate mt-0.5">
+                              {w.recommendReason || w.memo}
+                            </p>
+                          )}
+                        </div>
+                        <span className="shrink-0 text-[11px] font-bold">
+                          {active ? '✓ 绑定拔草' : '选择'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWishId(undefined)}
+                    className={`w-full rounded-xl px-3 py-1.5 text-center border text-[11.5px] font-medium ${
+                      !selectedWishId
+                        ? 'bg-[#FAF6F0] border-[#C65B32]/40 text-[#C65B32] font-bold'
+                        : 'bg-[#FFFDF9] border-[#EAE0D2] text-[#8C7C72]'
+                    }`}
+                  >
+                    暂不关联心愿，保留原清单待下次拔草
+                  </button>
+                </div>
+              </section>
+            )}
 
           <button
             type="submit"

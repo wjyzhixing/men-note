@@ -53,6 +53,13 @@ export interface NoodleEntry {
   shopAddress?: string;
   shopLat?: number;
   shopLng?: number;
+  /** v3.5 F1/F3 shop city, exact meal time, portion spec, private order reminder & branch override */
+  shopCity?: string;
+  eatenTime?: string; // HH:mm (optional)
+  portionSize?: string; // e.g. '小份' | '普通份' | '大份'
+  nextOrderReminder?: string; // strictly private; never synced to public contributions
+  reminderScope?: 'shop' | 'dish';
+  customShopKey?: string;
   /** Legacy v2-v3.2 flag; v3.4 uses separate PublicContribution records */
   isPublicReview?: boolean;
   /** Flagged on v3->v4 upgrade so user can review previously auto-shared entries */
@@ -86,6 +93,15 @@ export interface WishItem {
   tel?: string;
   lat?: number;
   lng?: number;
+  /** v3.5 F2 smart wish metadata & completion lifecycle */
+  city?: string;
+  recommendReason?: string;
+  refCost?: number;
+  refOpenTime?: string;
+  infoUpdatedAt?: number;
+  completionType?: 'pending' | 'manual' | 'checkin';
+  linkStatus?: 'none' | 'linked' | 'entry_removed';
+  actualNoodleName?: string;
   visited: boolean;
   linkedEntryId?: string;
   isSample?: boolean;
@@ -161,6 +177,120 @@ export interface BackupStagingBatch {
   wishCount: number;
   entries: NoodleEntry[];
   wishes: WishItem[];
+}
+
+export interface ShopPrefRecord {
+  storageKey: string; // `${spaceId}::${shopKey}`
+  spaceId: string;
+  shopKey: string;
+  /** Maps raw dish name -> canonical merged dish name for F3 in-shop menu */
+  dishAliases: Record<string, string>;
+  /** Entry IDs whose private nextOrderReminder has been marked "用过了" */
+  dismissedReminderEntryIds: string[];
+  updatedAt: number;
+}
+
+export type FootprintStatusFilter =
+  | 'all'
+  | 'wish'
+  | 'visited'
+  | 'must'
+  | 'blacklist'
+  | 'fiveStar';
+
+export type FootprintPinStatus = 'visited' | 'must' | 'blacklist' | 'wish';
+
+export interface MapViewportBounds {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+  zoom?: number;
+}
+
+export interface ShopDishSummary {
+  canonicalName: string;
+  aliases: string[];
+  count: number;
+  avgScore: number;
+  latestPrice?: number;
+  latestEatenAt: string;
+  entries: NoodleEntry[];
+  priceTrend?: {
+    portionSize: string;
+    firstPrice: number;
+    latestPrice: number;
+    delta: number;
+    firstDate: string;
+    latestDate: string;
+  };
+  historicalPrices: Array<{
+    eatenAt: string;
+    price: number;
+    portionSize?: string;
+  }>;
+}
+
+export interface ShopAggregate {
+  shopKey: string;
+  poiId?: string;
+  shopName: string;
+  city?: string;
+  area?: string;
+  address?: string;
+  tel?: string;
+  lat?: number;
+  lng?: number;
+  hasLocation: boolean;
+  entries: NoodleEntry[];
+  pendingWishes: WishItem[];
+  completedWishes: WishItem[];
+  visitDays: number;
+  totalBowls: number;
+  firstVisitDate?: string;
+  latestVisitDate?: string;
+  avgScore: number | null;
+  latestEntry?: NoodleEntry;
+  latestRevisit?: RevisitChoice;
+  hasFiveStar: boolean;
+  pinStatus: FootprintPinStatus;
+  showWishBadge: boolean;
+  showFiveStarCrownOnMap: boolean;
+  activeReminders: Array<{
+    entryId: string;
+    text: string;
+    scope: 'shop' | 'dish';
+    dishName: string;
+    eatenAt: string;
+  }>;
+  dishGroups: ShopDishSummary[];
+  scoreTrend: Array<{
+    entryId: string;
+    eatenAt: string;
+    noodleName: string;
+    score: number;
+    price?: number;
+    portionSize?: string;
+  }>;
+}
+
+export interface WishDraftPrefill {
+  editingWish?: WishItem | null;
+  shopName?: string;
+  recommendedNoodle?: string;
+  recommendReason?: string;
+  area?: string;
+  city?: string;
+  source?: string;
+  memo?: string;
+  poiId?: string;
+  address?: string;
+  tel?: string;
+  lat?: number;
+  lng?: number;
+  refCost?: number;
+  refOpenTime?: string;
+  infoUpdatedAt?: number;
 }
 
 export type AiConstraintKind =

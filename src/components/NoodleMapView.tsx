@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LocateFixed, Minus, Plus, RefreshCw } from 'lucide-react';
-import type { NearbyPlace, RoutePoint, RouteSegmentPath } from '../types/noodle';
+import type {
+  MapViewportBounds,
+  NearbyPlace,
+  RoutePoint,
+  RouteSegmentPath,
+  ShopAggregate,
+} from '../types/noodle';
 import {
   loadAmapSdk,
   type AMapInstance,
@@ -17,6 +23,10 @@ interface NoodleMapViewProps {
   places?: NearbyPlace[];
   /** Currently selected place id in Nearby map view */
   selectedPlaceId?: string | null;
+  /** v3.5 F1 Personal Footprint shop pins */
+  footprintShops?: ShopAggregate[];
+  /** Currently selected shopKey in Footprint view */
+  selectedShopKey?: string | null;
   /** Destination shop pin (used in PlaceDetail route map) */
   destination?: { point: RoutePoint; title: string } | null;
   /** Route polylines to render */
@@ -25,8 +35,14 @@ interface NoodleMapViewProps {
   heightClassName?: string;
   /** Initial zoom level */
   defaultZoom?: number;
-  /** Callback when clicking a shop marker */
+  /** Callback when clicking a nearby shop marker */
   onSelectPlace?: (place: NearbyPlace) => void;
+  /** Callback when clicking a personal footprint shop marker */
+  onSelectFootprintShop?: (shop: ShopAggregate) => void;
+  /** Emitted locally when map pans/zooms (never triggers LBS search) */
+  onViewportBoundsChange?: (bounds: MapViewportBounds) => void;
+  /** Triggered when AMap SDK fails or is offline so caller can auto-fallback to List view */
+  onMapUnavailable?: (reason: string) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -94,33 +110,133 @@ function createShopPinHtml(place: NearbyPlace, selected: boolean): string {
   `;
 }
 
+function createFootprintPinHtml(shop: ShopAggregate, selected: boolean): string {
+  const palette =
+    shop.pinStatus === 'must'
+      ? { bg: '#4E7552', border: '#FFFDF9', icon: '♡', label: '必二刷' }
+      : shop.pinStatus === 'blacklist'
+        ? { bg: '#B44B48', border: '#FFFDF9', icon: '!', label: '避雷' }
+        : shop.pinStatus === 'wish'
+          ? { bg: '#E2AC44', border: '#FFFDF9', icon: '★', label: '想吃' }
+          : { bg: '#E47D55', border: '#FFFDF9', icon: '🍜', label: '吃过' };
+
+  const shortName = shop.shopName.replace(/\(.*?\)|（.*?）/g, '').trim();
+  const displayTitle = shortName.length > 7 ? `${shortName.slice(0, 7)}…` : shortName;
+  const scoreText = shop.avgScore !== null ? shop.avgScore.toFixed(1) : palette.label;
+
+  const wishCorner = shop.showWishBadge
+    ? `<span style="position:absolute;top:-5px;right:-5px;width:15px;height:15px;border-radius:999px;background:#F2C14E;border:1.5px solid #FFFDF9;font-size:9px;display:flex;align-items:center;justify-content:center;color:#5A3E05;font-weight:800;">★</span>`
+    : '';
+  const crownCorner = shop.showFiveStarCrownOnMap
+    ? `<span style="position:absolute;top:-6px;left:-5px;width:16px;height:16px;border-radius:999px;background:#FFF7D6;border:1.5px solid #E2AC44;font-size:9px;display:flex;align-items:center;justify-content:center;">👑</span>`
+    : '';
+
+  const scale = selected ? 'transform:scale(1.12);' : '';
+  const pillBg = selected ? palette.bg : '#FFFDF9';
+  const pillColor = selected ? '#FFFDF9' : '#3B2F2A';
+  const pillBorder = selected ? '#FFFDF9' : palette.bg;
+
+  return `
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;cursor:pointer;${scale}transition:transform 0.15s ease;">
+      <div style="position:relative;background:${pillBg};color:${pillColor};border:2px solid ${pillBorder};border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(59,47,42,0.22);display:flex;align-items:center;gap:4px;">
+        <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:${selected ? 'rgba(255,253,249,0.22)' : palette.bg};color:#FFFDF9;font-size:10px;">${palette.icon}</span>
+        <span>${selected ? escapeHtml(displayTitle) : scoreText}</span>
+        ${selected && shop.avgScore !== null ? `<span style="font-size:10px;opacity:0.9;">${shop.avgScore.toFixed(1)}</span>` : ''}
+        ${crownCorner}
+        ${wishCorner}
+      </div>
+      <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid ${pillBorder};margin-top:-1px;"></div>
+    </div>
+  `;
+}
+
+function createClusterPinHtml(count: number): string {
+  return `
+    <div style="width:36px;height:36px;border-radius:999px;background:#E47D55;color:#FFFDF9;border:2.5px solid #FFFDF9;box-shadow:0 4px 14px rgba(198,91,50,0.38);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;cursor:pointer;">
+      ${count}
+    </div>
+  `;
+}
+
+interface FootprintCluster {
+  lat: number;
+  lng: number;
+  shops: ShopAggregate[];
+}
+
+function clusterFootprintShops(shops: ShopAggregate[], zoom: number): FootprintCluster[] {
+  const located = shops.filter((s) => s.hasLocation && typeof s.lat === 'number' && typeof s.lng === 'number');
+  // At zoomed-in neighborhood levels, display individual shop pins
+  if (zoom >= 12 || located.length <= 1) {
+    return located.map((s) => ({ lat: s.lat!, lng: s.lng!, shops: [s] }));
+  }
+  const cellSize = zoom <= 6 ? 1.2 : zoom <= 8 ? 0.35 : zoom <= 10 ? 0.1 : 0.035;
+  const buckets = new Map<string, ShopAggregate[]>();
+  for (const s of located) {
+    const gx = Math.floor(s.lat! / cellSize);
+    const gy = Math.floor(s.lng! / cellSize);
+    const key = `${gx}:${gy}`;
+    const list = buckets.get(key) ?? [];
+    list.push(s);
+    buckets.set(key, list);
+  }
+  const out: FootprintCluster[] = [];
+  for (const list of buckets.values()) {
+    const lat = list.reduce((sum, s) => sum + s.lat!, 0) / list.length;
+    const lng = list.reduce((sum, s) => sum + s.lng!, 0) / list.length;
+    out.push({ lat, lng, shops: list });
+  }
+  return out;
+}
+
 export const NoodleMapView: React.FC<NoodleMapViewProps> = ({
   center,
   userLocation,
   places,
   selectedPlaceId,
+  footprintShops,
+  selectedShopKey,
   destination,
   routeSegments,
   heightClassName = 'h-[230px]',
   defaultZoom = 15,
   onSelectPlace,
+  onSelectFootprintShop,
+  onViewportBoundsChange,
+  onMapUnavailable,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<AMapInstance | null>(null);
   const amapNsRef = useRef<AMapNamespace | null>(null);
   const overlaysRef = useRef<AMapOverlay[]>([]);
+  const fitDoneKeyRef = useRef<string>('');
   const onSelectPlaceRef = useRef(onSelectPlace);
   onSelectPlaceRef.current = onSelectPlace;
+  const onSelectFootprintRef = useRef(onSelectFootprintShop);
+  onSelectFootprintRef.current = onSelectFootprintShop;
+  const onViewportBoundsRef = useRef(onViewportBoundsChange);
+  onViewportBoundsRef.current = onViewportBoundsChange;
+  const onMapUnavailableRef = useRef(onMapUnavailable);
+  onMapUnavailableRef.current = onMapUnavailable;
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
+  const [currentZoom, setCurrentZoom] = useState(defaultZoom);
 
   // Initialize AMap instance once per mount (or retry)
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
     setErrorMsg(null);
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const msg = '当前处于离线模式，地图底图不可用，已为你切到个人足迹列表';
+      setStatus('error');
+      setErrorMsg(msg);
+      onMapUnavailableRef.current?.(msg);
+      return;
+    }
 
     loadAmapSdk()
       .then((AMap) => {
@@ -136,12 +252,36 @@ export const NoodleMapView: React.FC<NoodleMapViewProps> = ({
           resizeEnable: true,
         });
         mapRef.current = map;
+
+        const emitBounds = () => {
+          const z = map.getZoom?.();
+          if (typeof z === 'number') setCurrentZoom(z);
+          const b = map.getBounds?.();
+          if (b && onViewportBoundsRef.current) {
+            const ne = b.getNorthEast();
+            const sw = b.getSouthWest();
+            onViewportBoundsRef.current({
+              north: ne.getLat(),
+              east: ne.getLng(),
+              south: sw.getLat(),
+              west: sw.getLng(),
+              zoom: z,
+            });
+          }
+        };
+
+        map.on?.('moveend', emitBounds);
+        map.on?.('zoomend', emitBounds);
+
         setStatus('ready');
+        window.setTimeout(emitBounds, 180);
       })
       .catch((err) => {
         if (cancelled) return;
+        const msg = err instanceof Error ? err.message : '地图加载失败';
         setStatus('error');
-        setErrorMsg(err instanceof Error ? err.message : '地图加载失败');
+        setErrorMsg(msg);
+        onMapUnavailableRef.current?.(msg);
       });
 
     return () => {
@@ -247,14 +387,66 @@ export const NoodleMapView: React.FC<NoodleMapViewProps> = ({
       }
     }
 
+    // 5. v3.5 F1 Footprint markers with zoomed-out clustering
+    if (footprintShops && footprintShops.length > 0) {
+      const clusters = clusterFootprintShops(footprintShops, currentZoom);
+      for (const cluster of clusters) {
+        if (cluster.shops.length > 1) {
+          const clusterMarker = new AMap.Marker({
+            position: [cluster.lng, cluster.lat],
+            content: createClusterPinHtml(cluster.shops.length),
+            anchor: 'center',
+            zIndex: 100,
+            title: `${cluster.shops.length} 家面馆`,
+          });
+          clusterMarker.on('click', () => {
+            const targetZoom = Math.min(16, (map.getZoom?.() ?? currentZoom) + 3);
+            if (map.setZoomAndCenter) {
+              map.setZoomAndCenter(targetZoom, [cluster.lng, cluster.lat]);
+            } else {
+              map.setCenter([cluster.lng, cluster.lat]);
+              map.setZoom(targetZoom);
+            }
+          });
+          nextOverlays.push(clusterMarker);
+          fitTargets.push(clusterMarker);
+        } else {
+          const shop = cluster.shops[0];
+          const isSelected = shop.shopKey === selectedShopKey;
+          const marker = new AMap.Marker({
+            position: [shop.lng!, shop.lat!],
+            content: createFootprintPinHtml(shop, isSelected),
+            anchor: 'bottom-center',
+            zIndex: isSelected ? 140 : 90,
+            title: shop.shopName,
+          });
+          marker.on('click', () => {
+            onSelectFootprintRef.current?.(shop);
+          });
+          nextOverlays.push(marker);
+          fitTargets.push(marker);
+        }
+      }
+    }
+
     if (nextOverlays.length > 0) {
       map.add(nextOverlays);
       overlaysRef.current = nextOverlays;
-      // Fit view smoothly when route changes or initial place set loads
-      if (routeSegments?.length || destination || (places && places.length > 0 && !selectedPlaceId)) {
+
+      const footprintSig = footprintShops
+        ? footprintShops.map((s) => s.shopKey).sort().join('|')
+        : '';
+
+      if (
+        routeSegments?.length ||
+        destination ||
+        (places && places.length > 0 && !selectedPlaceId) ||
+        (footprintShops && footprintShops.length > 0 && fitDoneKeyRef.current !== footprintSig)
+      ) {
+        if (footprintSig) fitDoneKeyRef.current = footprintSig;
         window.setTimeout(() => {
           try {
-            map.setFitView(fitTargets, false, [46, 42, 36, 58], 17);
+            map.setFitView(fitTargets, false, [46, 42, 36, 58], footprintShops ? 14 : 16);
           } catch {
             map.setCenter([center.lng, center.lat]);
           }
@@ -264,11 +456,38 @@ export const NoodleMapView: React.FC<NoodleMapViewProps> = ({
         if (active) {
           map.setCenter([active.location.lng, active.location.lat]);
         }
+      } else if (selectedShopKey && footprintShops) {
+        const activeShop = footprintShops.find((s) => s.shopKey === selectedShopKey);
+        if (activeShop && activeShop.hasLocation) {
+          // Only pan map if selected footprint shop is outside current visible bounds
+          const b = map.getBounds?.();
+          const inView =
+            b &&
+            activeShop.lat! <= b.getNorthEast().getLat() &&
+            activeShop.lat! >= b.getSouthWest().getLat() &&
+            activeShop.lng! <= b.getNorthEast().getLng() &&
+            activeShop.lng! >= b.getSouthWest().getLng();
+          if (!inView) {
+            map.setCenter([activeShop.lng!, activeShop.lat!]);
+          }
+        }
       }
     } else {
       map.setCenter([center.lng, center.lat]);
     }
-  }, [status, center.lat, center.lng, userLocation, places, selectedPlaceId, destination, routeSegments]);
+  }, [
+    status,
+    center.lat,
+    center.lng,
+    userLocation,
+    places,
+    selectedPlaceId,
+    footprintShops,
+    selectedShopKey,
+    currentZoom,
+    destination,
+    routeSegments,
+  ]);
 
   const handleRecenter = () => {
     const map = mapRef.current;
