@@ -298,6 +298,7 @@ men-note/
 ├── docs/
 │   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v3.5）
 │   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 完整产品规格说明书
+│   ├── RELEASE_v3.5.md                # v3.5.0 正式发布、数据库迁移与双云部署操作手册
 │   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
 │   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
 │   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v3.5）
@@ -358,6 +359,7 @@ pnpm run backup:d1
 ```
 
 ### 3. 文档导航
+- **v3.5.0 正式发版与部署手册（Runbook）**：[docs/RELEASE_v3.5.md](docs/RELEASE_v3.5.md)
 - **PDF 版完整说明书**：[docs/MenNote-README.pdf](docs/MenNote-README.pdf)
 - **Cloudflare 边缘部署指南**：[DEPLOY_CLOUDFLARE.md](DEPLOY_CLOUDFLARE.md)
 - **国内手机免代理直连（Sealos / Docker）**：[DEPLOY_CHINA.md](DEPLOY_CHINA.md)
