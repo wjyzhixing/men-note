@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownUp,
+  Clock,
   Cloud,
   CloudOff,
   LayoutGrid,
   LayoutList,
+  Lock,
   RefreshCw,
   Search,
   Sparkles,
@@ -32,35 +35,44 @@ interface JournalHomeProps {
   entries: NoodleEntry[];
   cloudSession: CloudSession | null;
   syncStatus: SyncStatus;
+  pendingCount: number;
+  conflictCount: number;
   onSelectEntry: (entry: NoodleEntry) => void;
   onOpenNewEntry: () => void;
   onOpenCloudModal: () => void;
   onOpenAiAssistant: () => void;
   onClearSamples: () => void;
   onLoadSamples: () => void;
+  onUseSampleTemplate: (sample: NoodleEntry) => void;
 }
 
 export const JournalHome: React.FC<JournalHomeProps> = ({
   entries,
   cloudSession,
   syncStatus,
+  pendingCount,
+  conflictCount,
   onSelectEntry,
   onOpenNewEntry,
   onOpenCloudModal,
   onOpenAiAssistant,
   onClearSamples,
   onLoadSamples,
+  onUseSampleTemplate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterChip>('all');
   const [viewMode, setViewMode] = useState<'journal' | 'polaroid'>('journal');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
 
-  const hasSamples = useMemo(() => entries.some((e) => e.isSample), [entries]);
+  // R4: Strictly separate real user entries from pre-populated sample entries
+  const realEntries = useMemo(() => entries.filter((e) => !e.isSample), [entries]);
+  const sampleEntries = useMemo(() => entries.filter((e) => e.isSample), [entries]);
+  const hasSamples = sampleEntries.length > 0;
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = entries.filter((entry) => {
+    const list = realEntries.filter((entry) => {
       if (activeFilter === 'top' && entry.overallScore < 4.5) return false;
       if (activeFilter === 'revisit' && entry.revisit !== 'must') return false;
       if (activeFilter === 'homemade' && !entry.isHomemade) return false;
@@ -95,7 +107,64 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
       if (b.eatenAt !== a.eatenAt) return b.eatenAt.localeCompare(a.eatenAt);
       return b.createdAt - a.createdAt;
     });
-  }, [entries, searchQuery, activeFilter, sortMode]);
+  }, [realEntries, searchQuery, activeFilter, sortMode]);
+
+  const syncPill = (() => {
+    if (!cloudSession) {
+      return {
+        label: '云同步',
+        cls: 'bg-[#FFFDF9] border-[#EAE0D2] text-[#8C7C72]',
+        icon: <Cloud size={14} />,
+      };
+    }
+    if (syncStatus === 'syncing') {
+      return {
+        label: '同步中',
+        cls: 'bg-[#FDF6E3] border-[#EFE0B3] text-[#B17D1E]',
+        icon: <RefreshCw size={14} className="animate-spin text-[#E47D55]" />,
+      };
+    }
+    if (syncStatus === 'conflict' || conflictCount > 0) {
+      return {
+        label: `${conflictCount}冲突`,
+        cls: 'bg-[#FFF7ED] border-[#F0D6A8] text-[#B7791F]',
+        icon: <AlertTriangle size={14} />,
+      };
+    }
+    if (syncStatus === 'auth-expired') {
+      return {
+        label: '需登录',
+        cls: 'bg-[#FAEEF0] border-[#EFCFD4] text-[#B45664]',
+        icon: <Lock size={14} />,
+      };
+    }
+    if (syncStatus === 'offline') {
+      return {
+        label: pendingCount > 0 ? `离线·${pendingCount}` : '离线',
+        cls: 'bg-[#F4ECE1] border-[#DFD2C0] text-[#7A6A5B]',
+        icon: <CloudOff size={14} />,
+      };
+    }
+    if (syncStatus === 'error') {
+      return {
+        label: '同步失败',
+        cls: 'bg-[#FAEEF0] border-[#EFCFD4] text-[#B45664]',
+        icon: <AlertTriangle size={14} />,
+      };
+    }
+    if (syncStatus === 'pending' || pendingCount > 0) {
+      return {
+        label: `待传${pendingCount}`,
+        cls: 'bg-[#FDF6E3] border-[#EFE0B3] text-[#B17D1E]',
+        icon: <Clock size={14} />,
+      };
+    }
+    return {
+      label: '已上云',
+      cls: 'bg-[#EEF4EE] border-[#CBE0CD] text-[#4E7552]',
+      icon: <Cloud size={14} />,
+    };
+  })();
 
   const cycleSort = () => {
     setSortMode((prev) => (prev === 'newest' ? 'score' : prev === 'score' ? 'price' : 'newest'));
@@ -130,35 +199,17 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
               type="button"
               onClick={onOpenCloudModal}
               aria-label="云端同步账号"
-              className={`rounded-2xl px-2 py-2 border text-left transition-all active:scale-95 flex flex-col items-center justify-center ${
-                cloudSession
-                  ? syncStatus === 'offline' || syncStatus === 'error'
-                    ? 'bg-[#FAEEF0] border-[#EFCFD4] text-[#B45664]'
-                    : 'bg-[#EEF4EE] border-[#CBE0CD] text-[#4E7552]'
-                  : 'bg-[#FFFDF9] border-[#EAE0D2] text-[#8C7C72]'
-              }`}
+              className={`rounded-2xl px-2 py-2 border text-left transition-all active:scale-95 flex flex-col items-center justify-center ${syncPill.cls}`}
             >
-              {syncStatus === 'syncing' ? (
-                <RefreshCw size={14} className="animate-spin text-[#E47D55]" />
-              ) : syncStatus === 'offline' ? (
-                <CloudOff size={14} />
-              ) : (
-                <Cloud size={14} />
-              )}
+              {syncPill.icon}
               <span className="text-[10px] font-semibold mt-0.5 leading-none">
-                {cloudSession
-                  ? syncStatus === 'syncing'
-                    ? '同步中'
-                    : syncStatus === 'offline'
-                      ? '离线'
-                      : '已上云'
-                  : '云同步'}
+                {syncPill.label}
               </span>
             </button>
 
             <div className="paper-card rounded-2xl px-2.5 py-1.5 text-center shrink-0">
               <div className="font-hand text-xl font-bold text-[#E47D55] leading-none tabular-nums">
-                {entries.length}
+                {realEntries.length}
               </div>
               <div className="text-[10px] text-[#8C7C72] mt-0.5">已吃碗数</div>
             </div>
@@ -171,7 +222,7 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
         <div className="mx-4 mt-2 rounded-2xl bg-[#FDF6E3]/90 border border-[#EFE0B3] px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
           <span className="text-[#8B641E] inline-flex items-center gap-1.5">
             <Sparkles size={13} className="text-[#E2AC44] shrink-0" />
-            已预置 3 篇示例手账，点开可体验海报
+            示例手账仅作灵感展示，不计入碗数、花费与云同步
           </span>
           <button
             type="button"
@@ -298,30 +349,32 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
       </div>
 
       {/* Feed Content */}
-      <main className="px-4 mt-4">
-        {entries.length === 0 ? (
-          <div className="paper-card rounded-[24px] px-6 py-10 text-center flex flex-col items-center animate-fade-up">
-            <EmptyBowlIllustration size={156} />
+      <main className="px-4 mt-4 space-y-5">
+        {realEntries.length === 0 ? (
+          <div className="paper-card rounded-[24px] px-6 py-8 text-center flex flex-col items-center animate-fade-up">
+            <EmptyBowlIllustration size={140} />
             <h2 className="font-serif-jp mt-3 text-lg font-bold text-[#3B2F2A]">
-              你的吃面手账还是空白的呢
+              还没有记下你自己的第一碗面
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#8C7C72] max-w-[250px]">
-              无论是偶遇的街角拉面、周末和闺蜜吃的意面，还是深夜煮的泡面，都值得被认真打分。
+            <p className="mt-1.5 text-xs leading-relaxed text-[#8C7C72] max-w-[260px]">
+              无论是偶遇的街角拉面、周末吃的拌面，还是深夜煮的泡面，默认仅自己可见，安心记录吧。
             </p>
             <button
               type="button"
               onClick={onOpenNewEntry}
-              className="mt-5 rounded-full bg-[#E47D55] px-6 py-2.5 text-sm font-bold text-[#FFFDF9] shadow-[0_6px_16px_rgba(228,125,85,0.34)] active:scale-95 transition-transform"
+              className="mt-4 rounded-full bg-[#E47D55] px-6 py-2.5 text-sm font-bold text-[#FFFDF9] shadow-[0_6px_16px_rgba(228,125,85,0.34)] active:scale-95 transition-transform"
             >
-              记下第一碗面
+              记下我的第一碗面
             </button>
-            <button
-              type="button"
-              onClick={onLoadSamples}
-              className="mt-3 text-xs text-[#8C7C72] underline underline-offset-4"
-            >
-              加载 3 篇示例手账先逛逛
-            </button>
+            {!hasSamples && (
+              <button
+                type="button"
+                onClick={onLoadSamples}
+                className="mt-3 text-xs text-[#8C7C72] underline underline-offset-4"
+              >
+                加载 3 篇示例手账先逛逛
+              </button>
+            )}
           </div>
         ) : filteredEntries.length === 0 ? (
           <div className="paper-card rounded-[22px] px-6 py-10 text-center flex flex-col items-center">
@@ -362,6 +415,47 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
               />
             ))}
           </div>
+        )}
+
+        {/* R4: Isolated Sample Showcase (never mixed into real count/stats) */}
+        {hasSamples && !searchQuery.trim() && activeFilter === 'all' && (
+          <section className="pt-2 space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#8C7C72]">
+                <Sparkles size={13} className="text-[#E2AC44]" />
+                <span>翻翻示例手账（{sampleEntries.length} 篇 · 不计入统计）</span>
+              </div>
+              <button
+                type="button"
+                onClick={onClearSamples}
+                className="text-[11px] text-[#8C7C72] underline"
+              >
+                隐藏示例
+              </button>
+            </div>
+            <div className="space-y-3.5 opacity-95">
+              {sampleEntries.map((sample, idx) => (
+                <div key={sample.id} className="space-y-1.5">
+                  <NoodleCard
+                    entry={sample}
+                    viewMode="journal"
+                    index={idx}
+                    onClick={() => onSelectEntry(sample)}
+                  />
+                  <div className="flex justify-end px-1">
+                    <button
+                      type="button"
+                      onClick={() => onUseSampleTemplate(sample)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#E7D8C3] px-3 py-1 text-[11px] font-semibold text-[#C65B32] active:scale-95"
+                    >
+                      <Sparkles size={11} />
+                      用它作模板记一碗
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
       </main>
     </div>

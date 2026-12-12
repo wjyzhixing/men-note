@@ -53,11 +53,24 @@ export interface NoodleEntry {
   shopAddress?: string;
   shopLat?: number;
   shopLng?: number;
+  /** Legacy v2-v3.2 flag; v3.4 uses separate PublicContribution records */
   isPublicReview?: boolean;
+  /** Flagged on v3->v4 upgrade so user can review previously auto-shared entries */
+  legacyPublicPending?: boolean;
   isSample?: boolean;
+  /** v3.4 R2 workspace isolation */
+  spaceId?: string;
+  storageKey?: string;
+  migratedFromGuestId?: string;
+  /** v3.4 R3 & R5 sync versioning and 30-day soft trash */
+  serverVersion?: number;
+  localRev?: number;
+  changeSeq?: number;
+  trashedAt?: number | null;
+  purgeAfter?: number | null;
   createdAt: number;
   updatedAt: number;
-  deletedAt?: number;
+  deletedAt?: number | null;
   dirty?: boolean;
 }
 
@@ -76,10 +89,105 @@ export interface WishItem {
   visited: boolean;
   linkedEntryId?: string;
   isSample?: boolean;
+  spaceId?: string;
+  storageKey?: string;
+  migratedFromGuestId?: string;
+  serverVersion?: number;
+  localRev?: number;
+  changeSeq?: number;
+  trashedAt?: number | null;
+  purgeAfter?: number | null;
   createdAt: number;
   updatedAt: number;
-  deletedAt?: number;
+  deletedAt?: number | null;
   dirty?: boolean;
+}
+
+export type PublicContributionScope = 'score_only' | 'short_review';
+
+export interface PublicContribution {
+  id: string;
+  entryId: string;
+  poiId: string;
+  shopName: string;
+  noodleName: string;
+  category: string;
+  overallScore: number;
+  scope: PublicContributionScope;
+  shortComment: string;
+  publicPhotoId?: string;
+  publicPhotoUrl?: string;
+  authorLabel: string;
+  version: number;
+  publishedAt: number;
+  updatedAt: number;
+  revokedAt?: number | null;
+  spaceId?: string;
+  storageKey?: string;
+  pendingRevoke?: boolean;
+}
+
+export interface SyncV2Op {
+  opId: string;
+  spaceId?: string;
+  entityType: 'entry' | 'wish' | 'contribution';
+  entityId: string;
+  action: 'upsert' | 'trash' | 'restore' | 'purge' | 'revoke';
+  baseVersion: number;
+  localRev: number;
+  payload?: Partial<NoodleEntry> | Partial<WishItem> | Record<string, unknown>;
+  createdAt?: number;
+}
+
+export interface SyncConflictItem {
+  id: string;
+  spaceId: string;
+  opId: string;
+  entityType: 'entry' | 'wish';
+  entityId: string;
+  reason: 'version_mismatch' | 'trashed_on_server' | 'purged_on_server';
+  serverVersion: number;
+  localSnapshot: NoodleEntry | WishItem;
+  serverSnapshot: NoodleEntry | WishItem;
+  createdAt: number;
+}
+
+export interface BackupStagingBatch {
+  id: string;
+  spaceId: string;
+  label: string;
+  createdAt: number;
+  entryCount: number;
+  wishCount: number;
+  entries: NoodleEntry[];
+  wishes: WishItem[];
+}
+
+export type AiConstraintKind =
+  | 'no_spicy'
+  | 'avoid_ingredient'
+  | 'max_price'
+  | 'open_at'
+  | 'max_distance'
+  | 'max_walk_min'
+  | 'exclude_shop'
+  | 'prefer_light'
+  | 'prefer_spicy'
+  | 'prefer_solo';
+
+export interface AiConstraint {
+  id: string;
+  kind: AiConstraintKind;
+  label: string;
+  hard: boolean;
+  value?: string | number;
+  source: 'user_query' | 'user_edit' | 'preference';
+}
+
+export interface AiRelaxSuggestion {
+  label: string;
+  action: 'show_pending' | 'widen_radius' | 'raise_budget' | 'switch_all';
+  value?: number;
 }
 
 export interface ExternalAmapInfo {
@@ -147,6 +255,8 @@ export interface PlaceReviewItem {
 export interface PlaceReviewsResponse {
   summary: {
     reviewCount: number;
+    scoreOnlyCount?: number;
+    shortReviewCount?: number;
     avgScore: number | null;
     revisitMustPercent: number;
     subScoreAvg: SubScores | null;
@@ -237,9 +347,19 @@ export interface CloudSession {
   user: CloudUser;
   storageBackend?: 'r2' | 'd1' | 'disk';
   lastSyncAt: number;
+  syncCursor?: number;
+  sessionLocked?: boolean;
 }
 
-export type SyncStatus = 'local-only' | 'syncing' | 'synced' | 'offline' | 'error';
+export type SyncStatus =
+  | 'local-only'
+  | 'pending'
+  | 'syncing'
+  | 'synced'
+  | 'offline'
+  | 'error'
+  | 'auth-expired'
+  | 'conflict';
 
 export interface AppSettings {
   enableEasterEgg: boolean;

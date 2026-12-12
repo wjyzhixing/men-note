@@ -5,7 +5,7 @@ import {
   REVISIT_META,
   type NoodleEntry,
 } from '../types/noodle';
-import { resolveApiUrl } from '../services/api';
+import { AuthImage } from './AuthImage';
 import {
   BowlScoreIcon,
   CategoryArtIcon,
@@ -30,7 +30,7 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
 }) => {
   const cat = CATEGORY_MAP[entry.category];
   const revisit = REVISIT_META[entry.revisit];
-  const coverPhoto = entry.photos[0] ? resolveApiUrl(entry.photos[0]) : undefined;
+  const coverPhoto = entry.photos[0];
   const tapeClass = TAPE_CLASSES[index % TAPE_CLASSES.length];
   const tapeAngle = index % 2 === 0 ? '-rotate-2' : 'rotate-2';
 
@@ -44,7 +44,7 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
       >
         <div className="relative aspect-square w-full rounded-[12px] overflow-hidden bg-[#F5EFE5]">
           {coverPhoto ? (
-            <img
+            <AuthImage
               src={coverPhoto}
               alt={entry.noodleName}
               className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${
@@ -130,7 +130,7 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
         {/* Cover Photo */}
         {coverPhoto ? (
           <div className="relative aspect-[16/11] w-full rounded-[15px] overflow-hidden bg-[#F5EFE5] border border-[#EAE0D2]/70">
-            <img
+            <AuthImage
               src={coverPhoto}
               alt={entry.noodleName}
               className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02] ${

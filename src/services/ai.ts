@@ -1,13 +1,15 @@
 import { resolveApiUrl } from './api';
 import {
   CATEGORY_MAP,
+  type AiConstraint,
+  type AiRelaxSuggestion,
   type NearbyPlace,
   type NoodleEntry,
   type ResolvedLocation,
   type WishItem,
 } from '../types/noodle';
 
-export type AiOpenStatus = 'open' | 'closing_soon' | 'closed' | 'unknown';
+export type AiOpenStatus = 'open' | 'closing_soon' | 'midday_break' | 'closed' | 'unknown';
 
 export interface AiTasteSummary {
   favoriteCategories: string[];
@@ -52,6 +54,12 @@ export interface AiRecommendationPick {
   reason: string;
   openStatus: AiOpenStatus;
   inWishList: boolean;
+  bucket?: 'verified' | 'pending';
+  matchedCount?: number;
+  pendingCount?: number;
+  evidenceTags?: string[];
+  missingChecks?: string[];
+  verifiedWalkMin?: number;
   place: NearbyPlace;
 }
 
@@ -65,9 +73,12 @@ export interface AiWeatherContext {
 
 export interface AiRecommendResult {
   plan: AiSearchPlan;
+  constraints?: AiConstraint[];
   weather?: AiWeatherContext;
   summaryTip: string;
   picks: AiRecommendationPick[];
+  pendingPicks?: AiRecommendationPick[];
+  relaxSuggestions?: AiRelaxSuggestion[];
   followUpChips: string[];
   provider: 'primary' | 'workers_ai' | 'fallback';
   modelName: string;
@@ -136,6 +147,7 @@ export interface AiRecommendRequestPayload {
   };
   localTime?: string;
   excludePoiIds?: string[];
+  constraints?: AiConstraint[];
   tasteSummary?: AiTasteSummary;
   previousContext?: {
     lastQuery: string;
@@ -148,7 +160,7 @@ export function buildLocalTasteSummary(
   entries: NoodleEntry[],
   wishes: WishItem[]
 ): { summary: AiTasteSummary; realEntryCount: number; blacklistCount: number; wishCount: number } {
-  const realEntries = entries.filter((e) => !e.isSample);
+  const realEntries = entries.filter((e) => !e.isSample && !e.trashedAt && !e.deletedAt);
   const catFreq = new Map<string, number>();
   const tagFreq = new Map<string, number>();
   const recentShopNames: string[] = [];
@@ -176,7 +188,7 @@ export function buildLocalTasteSummary(
     }
   }
 
-  const pendingWishes = wishes.filter((w) => !w.visited && !w.isSample);
+  const pendingWishes = wishes.filter((w) => !w.visited && !w.isSample && !w.trashedAt && !w.deletedAt);
 
   return {
     summary: {

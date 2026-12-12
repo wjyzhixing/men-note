@@ -25,10 +25,20 @@ import {
   wgs84ToGcj02,
   type RouteMode,
 } from './places';
+import {
+  dismissLegacyReviews,
+  listAllContributionsAndLegacy,
+  publishContribution,
+  revokeAllContributions,
+  revokeContributionForEntry,
+} from './contributions';
 import { getPhotoMedia, parseDataUrlImage, putPhotoMedia } from './storage';
+import { allocateNextSeq, processSyncV2 } from './syncV2';
 import type {
   AuthUser,
+  PublicContributionScope,
   SyncEntryPayload,
+  SyncV2Op,
   SyncWishPayload,
   WorkerBindings,
 } from './types';
@@ -59,6 +69,13 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-worker',
+    protocolVersion: '3.4',
+    capabilities: {
+      syncV2: true,
+      contributions: true,
+      trash: true,
+      strictAi: true,
+    },
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
     amapEnabled: Boolean(c.env.AMAP_WEB_KEY),
@@ -476,6 +493,7 @@ app.post('/api/ai/recommend', async (c) => {
     },
     localTime: body.localTime,
     excludePoiIds: Array.isArray(body.excludePoiIds) ? body.excludePoiIds.slice(0, 20) : undefined,
+    constraints: Array.isArray(body.constraints) ? body.constraints.slice(0, 12) : undefined,
     tasteSummary: body.tasteSummary,
     previousContext: body.previousContext,
   };
@@ -562,89 +580,88 @@ app.get('/api/places/:poiId/reviews', async (c) => {
   ]);
   const currentUserId = resolvedAuth?.user.id;
 
-  const where = shopName
-    ? '(e.poi_id = ? OR (e.poi_id IS NULL AND e.shop_name = ?))'
-    : 'e.poi_id = ?';
-  const binds = shopName ? [poiId, shopName] : [poiId];
+  const contribWhere = shopName ? '(poi_id = ? OR shop_name = ?)' : 'poi_id = ?';
+  const contribBinds = shopName ? [poiId, shopName] : [poiId];
 
-  const rows =
+  // R1: Public stats & reviews come EXCLUSIVELY from active public_contributions snapshots
+  const publicRows =
     (
       await c.env.DB.prepare(
-        `SELECT e.id, e.user_id, u.nickname, e.noodle_name, e.shop_name, e.category,
-                e.overall_score, e.sub_scores_json, e.revisit, e.stamp, e.tags_json,
-                e.price, e.eaten_at, e.note, e.photos_json, e.is_public_review, e.created_at
-         FROM entries e
-         JOIN users u ON u.id = e.user_id
-         WHERE e.deleted_at IS NULL AND ${where}
-         ORDER BY e.eaten_at DESC, e.created_at DESC
+        `SELECT id, user_id, entry_id, poi_id, shop_name, noodle_name, category,
+                overall_score, scope, short_comment, public_photo_url, author_label, published_at
+         FROM public_contributions
+         WHERE revoked_at IS NULL AND ${contribWhere}
+         ORDER BY published_at DESC
          LIMIT 50`
       )
-        .bind(...binds)
+        .bind(...contribBinds)
         .all<{
           id: string;
           user_id: string;
-          nickname: string;
-          noodle_name: string;
+          entry_id: string;
+          poi_id: string;
           shop_name: string;
+          noodle_name: string;
           category: string;
           overall_score: number;
-          sub_scores_json: string | null;
-          revisit: 'must' | 'maybe' | 'no';
-          stamp: string | null;
-          tags_json: string;
-          price: number | null;
-          eaten_at: string;
-          note: string;
-          photos_json: string;
-          is_public_review: number;
-          created_at: number;
+          scope: 'score_only' | 'short_review';
+          short_comment: string;
+          public_photo_url: string | null;
+          author_label: string;
+          published_at: number;
         }>()
     ).results ?? [];
 
-  const publicRows = rows.filter((r) => r.is_public_review === 1);
-  const myRows = currentUserId ? rows.filter((r) => r.user_id === currentUserId) : [];
+  // Owner's own private entries for this shop (only when logged in, excluding trashed/deleted)
+  let myRows: Array<{
+    id: string;
+    user_id: string;
+    nickname: string;
+    noodle_name: string;
+    shop_name: string;
+    category: string;
+    overall_score: number;
+    revisit: 'must' | 'maybe' | 'no';
+    stamp: string | null;
+    tags_json: string;
+    price: number | null;
+    eaten_at: string;
+    note: string;
+    photos_json: string;
+  }> = [];
 
-  let scoreSum = 0;
-  let mustCount = 0;
-  const subSums = { noodle: 0, soupOrSauce: 0, toppings: 0, vibe: 0, count: 0 };
-  const tagFreq = new Map<string, number>();
-
-  for (const r of publicRows) {
-    scoreSum += r.overall_score;
-    if (r.revisit === 'must') mustCount += 1;
-    if (r.sub_scores_json) {
-      try {
-        const sub = JSON.parse(r.sub_scores_json) as {
-          noodle?: number;
-          soupOrSauce?: number;
-          toppings?: number;
-          vibe?: number;
-        };
-        if (typeof sub.noodle === 'number') {
-          subSums.noodle += sub.noodle;
-          subSums.soupOrSauce += sub.soupOrSauce ?? 0;
-          subSums.toppings += sub.toppings ?? 0;
-          subSums.vibe += sub.vibe ?? 0;
-          subSums.count += 1;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      const parsed = JSON.parse(r.tags_json || '[]') as string[];
-      for (const t of parsed) tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
-    } catch {
-      // ignore
-    }
+  if (currentUserId) {
+    const myWhere = shopName
+      ? '(e.poi_id = ? OR (e.poi_id IS NULL AND e.shop_name = ?))'
+      : 'e.poi_id = ?';
+    const myBinds = shopName ? [currentUserId, poiId, shopName] : [currentUserId, poiId];
+    myRows =
+      (
+        await c.env.DB.prepare(
+          `SELECT e.id, e.user_id, u.nickname, e.noodle_name, e.shop_name, e.category,
+                  e.overall_score, e.revisit, e.stamp, e.tags_json,
+                  e.price, e.eaten_at, e.note, e.photos_json
+           FROM entries e
+           JOIN users u ON u.id = e.user_id
+           WHERE e.user_id = ? AND e.deleted_at IS NULL AND e.trashed_at IS NULL AND ${myWhere}
+           ORDER BY e.eaten_at DESC, e.created_at DESC
+           LIMIT 30`
+        )
+          .bind(...myBinds)
+          .all<(typeof myRows)[number]>()
+      ).results ?? [];
   }
 
-  const topTags = Array.from(tagFreq.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)
-    .map(([tag, count]) => ({ tag, count }));
+  let scoreSum = 0;
+  let scoreOnlyCount = 0;
+  let shortReviewCount = 0;
+  for (const r of publicRows) {
+    scoreSum += r.overall_score;
+    if (r.scope === 'short_review') shortReviewCount += 1;
+    else scoreOnlyCount += 1;
+  }
 
-  const formatReview = (r: (typeof rows)[number], isMine: boolean) => {
+  const formatMyReview = (r: (typeof myRows)[number]) => {
     let photos: string[] = [];
     let tags: string[] = [];
     try {
@@ -659,8 +676,8 @@ app.get('/api/places/:poiId/reviews', async (c) => {
     }
     return {
       id: r.id,
-      isMine,
-      authorLabel: isMine ? `${r.nickname}（我）` : maskNickname(r.nickname),
+      isMine: true,
+      authorLabel: `${r.nickname}（我）`,
       noodleName: r.noodle_name,
       category: r.category,
       overallScore: r.overall_score,
@@ -677,25 +694,35 @@ app.get('/api/places/:poiId/reviews', async (c) => {
   return c.json({
     summary: {
       reviewCount: publicRows.length,
+      scoreOnlyCount,
+      shortReviewCount,
       avgScore:
         publicRows.length > 0 ? Number((scoreSum / publicRows.length).toFixed(1)) : null,
-      revisitMustPercent:
-        publicRows.length > 0 ? Math.round((mustCount / publicRows.length) * 100) : 0,
-      subScoreAvg:
-        subSums.count > 0
-          ? {
-              noodle: Number((subSums.noodle / subSums.count).toFixed(1)),
-              soupOrSauce: Number((subSums.soupOrSauce / subSums.count).toFixed(1)),
-              toppings: Number((subSums.toppings / subSums.count).toFixed(1)),
-              vibe: Number((subSums.vibe / subSums.count).toFixed(1)),
-            }
-          : null,
-      topTags,
+      revisitMustPercent: 0,
+      subScoreAvg: null,
+      topTags: [],
     },
-    myReviews: myRows.map((r) => formatReview(r, true)),
+    myReviews: myRows.map(formatMyReview),
     publicReviews: publicRows
-      .filter((r) => !currentUserId || r.user_id !== currentUserId)
-      .map((r) => formatReview(r, false)),
+      .filter((r) => r.scope === 'short_review')
+      .map((r) => ({
+        id: r.id,
+        entryId: r.entry_id,
+        isMine: Boolean(currentUserId && r.user_id === currentUserId),
+        authorLabel:
+          currentUserId && r.user_id === currentUserId
+            ? `${r.author_label}（我已公开）`
+            : r.author_label || maskNickname('面友'),
+        noodleName: r.noodle_name,
+        category: r.category,
+        overallScore: r.overall_score,
+        revisit: (r.overall_score >= 4 ? 'must' : 'maybe') as 'must' | 'maybe' | 'no',
+        tags: [] as string[],
+        eatenAt: new Date(r.published_at).toISOString().slice(0, 10),
+        note: r.short_comment,
+        coverPhoto: r.public_photo_url ?? undefined,
+        publishedAt: r.published_at,
+      })),
     amap: amapFallback ?? undefined,
     baidu: baiduFallback ?? undefined,
   });
@@ -813,18 +840,44 @@ app.post('/api/auth/login', async (c) => {
   });
 });
 
-// Public image delivery (unguessable UUID keys; works directly in <img> and Canvas)
+// R1: Private vs Public media delivery with strict ownership & revocation enforcement
 app.get('/api/uploads/:id', async (c) => {
   const id = c.req.param('id');
   const media = await getPhotoMedia(c.env, id);
   if (!media) {
     return c.json({ error: '图片不存在' }, 404);
   }
+  if (media.revokedAt) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: '该公开图片已被作者撤回' }, 410);
+  }
+
+  if (media.visibility !== 'public') {
+    const resolved = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(
+      () => null
+    );
+    if (!resolved) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: '私密手账照片需要登录后才能查看' }, 401);
+    }
+    if (media.userId && resolved.user.id !== media.userId) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: '无权访问其他用户的私密照片' }, 403);
+    }
+    return new Response(media.body, {
+      headers: {
+        'Content-Type': media.contentType,
+        'Cache-Control': 'private, no-store',
+        Vary: 'Authorization',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
 
   return new Response(media.body, {
     headers: {
       'Content-Type': media.contentType,
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': 'public, max-age=3600',
       'Access-Control-Allow-Origin': '*',
     },
   });
@@ -892,7 +945,90 @@ app.post('/api/uploads', requireAuth, async (c) => {
   }
 });
 
-// Bidirectional Last-Write-Wins Sync Endpoint
+// --- R1: Explicit Public Review Contributions (isolated from private entries) ---
+app.get('/api/contributions/mine', requireAuth, async (c) => {
+  const user = c.get('user');
+  const data = await listAllContributionsAndLegacy(c.env.DB, user.id);
+  return c.json(data);
+});
+
+app.post('/api/contributions', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req
+    .json<{
+      entryId?: string;
+      scope?: PublicContributionScope;
+      shortComment?: string;
+      poiId?: string;
+      shopName?: string;
+      noodleName?: string;
+      category?: string;
+      overallScore?: number;
+      sourcePhotoUrl?: string;
+      photoDataUrl?: string;
+      keepExistingPhoto?: boolean;
+    }>()
+    .catch(() => null);
+
+  if (!body?.entryId) {
+    return c.json({ error: '缺少手账 ID' }, 400);
+  }
+
+  try {
+    const record = await publishContribution(c.env, user, {
+      entryId: body.entryId,
+      scope: body.scope === 'short_review' ? 'short_review' : 'score_only',
+      shortComment: body.shortComment,
+      poiId: body.poiId,
+      shopName: body.shopName,
+      noodleName: body.noodleName,
+      category: body.category,
+      overallScore: body.overallScore,
+      sourcePhotoUrl: body.sourcePhotoUrl,
+      photoDataUrl: body.photoDataUrl,
+      keepExistingPhoto: body.keepExistingPhoto,
+    });
+    return c.json({ contribution: record }, 201);
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : '发布公开评价失败' },
+      400
+    );
+  }
+});
+
+app.post('/api/contributions/:entryId/revoke', requireAuth, async (c) => {
+  const user = c.get('user');
+  const entryId = c.req.param('entryId');
+  const res = await revokeContributionForEntry(c.env, user.id, entryId);
+  return c.json({ ok: true, ...res });
+});
+
+app.post('/api/contributions/revoke-all', requireAuth, async (c) => {
+  const user = c.get('user');
+  const res = await revokeAllContributions(c.env, user.id);
+  return c.json({ ok: true, ...res });
+});
+
+app.post('/api/contributions/dismiss-legacy', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json<{ entryIds?: string[] }>().catch(() => null);
+  const res = await dismissLegacyReviews(c.env.DB, user.id, body?.entryIds);
+  return c.json({ ok: true, ...res });
+});
+
+// --- R3 & R5: Reliable Sync v2 (monotonic change_seq, idempotent opId, conflict detection, trash) ---
+app.post('/api/sync/v2', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req
+    .json<{ cursor?: number; limit?: number; ops?: SyncV2Op[] }>()
+    .catch(() => null);
+
+  const result = await processSyncV2(c.env, user, body ?? {});
+  return c.json(result);
+});
+
+// Legacy v1 Sync Endpoint (kept for backward compatibility; never auto-publishes into public_contributions)
 app.post('/api/sync', requireAuth, async (c) => {
   const user = c.get('user');
   const body = await c.req
@@ -921,14 +1057,16 @@ app.post('/api/sync', requireAuth, async (c) => {
       continue;
     }
 
+    const seq = await allocateNextSeq(c.env.DB, user.id);
+
     await c.env.DB.prepare(
       `INSERT INTO entries (
         id, user_id, noodle_name, shop_name, is_homemade, category,
         overall_score, sub_scores_json, revisit, stamp, tags_json,
         price, eaten_at, weather, companion, note, photos_json,
         use_film_filter, poi_id, shop_address, shop_lat, shop_lng, is_public_review,
-        created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        server_version, change_seq, created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)
       ON CONFLICT(user_id, id) DO UPDATE SET
         noodle_name = excluded.noodle_name,
         shop_name = excluded.shop_name,
@@ -950,7 +1088,8 @@ app.post('/api/sync', requireAuth, async (c) => {
         shop_address = excluded.shop_address,
         shop_lat = excluded.shop_lat,
         shop_lng = excluded.shop_lng,
-        is_public_review = excluded.is_public_review,
+        server_version = entries.server_version + 1,
+        change_seq = excluded.change_seq,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at`
     )
@@ -977,7 +1116,7 @@ app.post('/api/sync', requireAuth, async (c) => {
         item.shopAddress ?? null,
         typeof item.shopLat === 'number' ? item.shopLat : null,
         typeof item.shopLng === 'number' ? item.shopLng : null,
-        item.isPublicReview === false ? 0 : 1,
+        seq,
         Number(item.createdAt ?? item.updatedAt),
         item.updatedAt,
         item.deletedAt ?? null
@@ -999,12 +1138,14 @@ app.post('/api/sync', requireAuth, async (c) => {
       continue;
     }
 
+    const wSeq = await allocateNextSeq(c.env.DB, user.id);
+
     await c.env.DB.prepare(
       `INSERT INTO wishes (
         id, user_id, shop_name, recommended_noodle, area, source,
         memo, poi_id, address, tel, lat, lng,
-        visited, linked_entry_id, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        visited, linked_entry_id, server_version, change_seq, created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
       ON CONFLICT(user_id, id) DO UPDATE SET
         shop_name = excluded.shop_name,
         recommended_noodle = excluded.recommended_noodle,
@@ -1018,6 +1159,8 @@ app.post('/api/sync', requireAuth, async (c) => {
         lng = excluded.lng,
         visited = excluded.visited,
         linked_entry_id = excluded.linked_entry_id,
+        server_version = wishes.server_version + 1,
+        change_seq = excluded.change_seq,
         updated_at = excluded.updated_at,
         deleted_at = excluded.deleted_at`
     )
@@ -1036,6 +1179,7 @@ app.post('/api/sync', requireAuth, async (c) => {
         typeof w.lng === 'number' ? w.lng : null,
         w.visited ? 1 : 0,
         w.linkedEntryId ?? null,
+        wSeq,
         Number(w.createdAt ?? w.updatedAt),
         w.updatedAt,
         w.deletedAt ?? null

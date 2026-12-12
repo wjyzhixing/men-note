@@ -932,79 +932,101 @@ export async function aggregatePlaceStatsFromD1(
   const idPlaceholders = poiIds.map(() => '?').join(',');
   const namePlaceholders = shopNames.map(() => '?').join(',');
 
-  const whereParts: string[] = [];
-  const binds: unknown[] = [];
+  // PRD v3.4 R1: Public community stats read EXCLUSIVELY from `public_contributions WHERE revoked_at IS NULL`.
+  // Private entries NEVER leak into public ratings or review counts.
+  const pubWhere: string[] = [];
+  const pubBinds: unknown[] = [];
   if (poiIds.length > 0) {
-    whereParts.push(`poi_id IN (${idPlaceholders})`);
-    binds.push(...poiIds);
+    pubWhere.push(`poi_id IN (${idPlaceholders})`);
+    pubBinds.push(...poiIds);
   }
   if (shopNames.length > 0) {
-    whereParts.push(`(poi_id IS NULL AND shop_name IN (${namePlaceholders}))`);
-    binds.push(...shopNames);
+    pubWhere.push(`shop_name IN (${namePlaceholders})`);
+    pubBinds.push(...shopNames);
   }
 
-  const sql = `
-    SELECT user_id, poi_id, shop_name, overall_score, revisit, tags_json, is_public_review, created_at
-    FROM entries
-    WHERE deleted_at IS NULL
-      AND (${whereParts.join(' OR ')})
-    ORDER BY created_at DESC
-  `;
+  const pubRows =
+    pubWhere.length > 0
+      ? (
+          await db
+            .prepare(
+              `SELECT user_id, poi_id, shop_name, overall_score, scope
+               FROM public_contributions
+               WHERE revoked_at IS NULL AND (${pubWhere.join(' OR ')})`
+            )
+            .bind(...pubBinds)
+            .all<{
+              user_id: string;
+              poi_id: string;
+              shop_name: string;
+              overall_score: number;
+              scope: string;
+            }>()
+            .catch(() => ({ results: [] }))
+        ).results ?? []
+      : [];
 
-  const rows = (
-    await db
-      .prepare(sql)
-      .bind(...binds)
-      .all<{
-        user_id: string;
-        poi_id: string | null;
-        shop_name: string;
-        overall_score: number;
-        revisit: 'must' | 'maybe' | 'no';
-        tags_json: string;
-        is_public_review: number;
-        created_at: number;
-      }>()
-  ).results ?? [];
+  // Only read private entries for the authenticated owner's own `myStats` (excluding trashed & deleted)
+  let myRows: Array<{
+    poi_id: string | null;
+    shop_name: string;
+    overall_score: number;
+    revisit: 'must' | 'maybe' | 'no';
+    created_at: number;
+  }> = [];
+
+  if (currentUserId && (poiIds.length > 0 || shopNames.length > 0)) {
+    const myWhere: string[] = [];
+    const myBinds: unknown[] = [currentUserId];
+    if (poiIds.length > 0) {
+      myWhere.push(`poi_id IN (${idPlaceholders})`);
+      myBinds.push(...poiIds);
+    }
+    if (shopNames.length > 0) {
+      myWhere.push(`(poi_id IS NULL AND shop_name IN (${namePlaceholders}))`);
+      myBinds.push(...shopNames);
+    }
+    myRows =
+      (
+        await db
+          .prepare(
+            `SELECT poi_id, shop_name, overall_score, revisit, created_at
+             FROM entries
+             WHERE user_id = ? AND deleted_at IS NULL AND trashed_at IS NULL
+               AND (${myWhere.join(' OR ')})
+             ORDER BY created_at DESC`
+          )
+          .bind(...myBinds)
+          .all<{
+            poi_id: string | null;
+            shop_name: string;
+            overall_score: number;
+            revisit: 'must' | 'maybe' | 'no';
+            created_at: number;
+          }>()
+          .catch(() => ({ results: [] }))
+      ).results ?? [];
+  }
 
   for (const poi of pois) {
-    const matched = rows.filter(
-      (r) => r.poi_id === poi.id || (!r.poi_id && r.shop_name.trim() === poi.title.trim())
+    const matchedPub = pubRows.filter(
+      (r) => r.poi_id === poi.id || r.shop_name.trim() === poi.title.trim()
     );
-
-    const publicRows = matched.filter((r) => r.is_public_review === 1);
-    const tagFreq = new Map<string, number>();
-    let publicSum = 0;
-    for (const r of publicRows) {
-      publicSum += r.overall_score;
-      try {
-        const parsedTags = JSON.parse(r.tags_json || '[]') as string[];
-        for (const t of parsedTags) {
-          tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
-        }
-      } catch {
-        // Ignore malformed tags
-      }
-    }
-
-    const topTags = Array.from(tagFreq.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([tag]) => tag);
+    const pubSum = matchedPub.reduce((acc, r) => acc + r.overall_score, 0);
 
     const agg: PlaceStatsAggregation = {
       communityStats: {
-        reviewCount: publicRows.length,
+        reviewCount: matchedPub.length,
         avgScore:
-          publicRows.length > 0
-            ? Number((publicSum / publicRows.length).toFixed(1))
-            : null,
-        topTags,
+          matchedPub.length > 0 ? Number((pubSum / matchedPub.length).toFixed(1)) : null,
+        topTags: [],
       },
     };
 
     if (currentUserId) {
-      const mine = matched.filter((r) => r.user_id === currentUserId);
+      const mine = myRows.filter(
+        (r) => r.poi_id === poi.id || (!r.poi_id && r.shop_name.trim() === poi.title.trim())
+      );
       if (mine.length > 0) {
         const mySum = mine.reduce((acc, r) => acc + r.overall_score, 0);
         agg.myStats = {

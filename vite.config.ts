@@ -41,16 +41,17 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//, /^\/_AMapService\//],
         runtimeCaching: [
           {
-            urlPattern: /\/api\/uploads\/.*/i,
-            handler: 'CacheFirst',
+            // R1/R2: Only cache explicitly public review photos; private photos are never persisted in shared SW cache
+            urlPattern: /\/api\/uploads\/pub-.*/i,
+            handler: 'NetworkFirst',
             options: {
-              cacheName: 'noodle-photos-cache',
+              cacheName: 'noodle-public-photos-cache',
               expiration: {
-                maxEntries: 300,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
+                maxEntries: 120,
+                maxAgeSeconds: 60 * 60 * 24,
               },
               cacheableResponse: {
-                statuses: [0, 200],
+                statuses: [200],
               },
             },
           },

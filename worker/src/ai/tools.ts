@@ -4,12 +4,17 @@ import {
   matchBaiduPoi,
   queryAmapNearby,
   queryBaiduNearby,
+  queryPlaceRoute,
   queryTencentNearby,
   type AmapV5Poi,
   type BaiduV3Poi,
   type PlaceStatsAggregation,
   type TencentPoiItem,
 } from '../places';
+import {
+  evaluateCandidateConstraints,
+  type AiConstraint,
+} from './constraints';
 import type { WorkerBindings } from '../types';
 import type {
   AiCandidateShop,
@@ -225,7 +230,7 @@ export async function toolGetUserTasteProfile(
         .prepare(
           `SELECT poi_id, shop_name, category, overall_score, revisit, tags_json, eaten_at
            FROM entries
-           WHERE user_id = ? AND deleted_at IS NULL
+           WHERE user_id = ? AND deleted_at IS NULL AND trashed_at IS NULL
            ORDER BY eaten_at DESC, created_at DESC
            LIMIT 60`
         )
@@ -244,7 +249,7 @@ export async function toolGetUserTasteProfile(
         .prepare(
           `SELECT poi_id, shop_name, recommended_noodle
            FROM wishes
-           WHERE user_id = ? AND deleted_at IS NULL AND visited = 0
+           WHERE user_id = ? AND deleted_at IS NULL AND trashed_at IS NULL AND visited = 0
            LIMIT 40`
         )
         .bind(userId)
@@ -459,10 +464,12 @@ export async function toolQueryCommunityReviews(
 }
 
 /**
- * Tool 5: filter_and_score_candidates
- * Deterministic blacklist filtering, open-status evaluation, budget fit, and Top-12 pre-ranking.
+ * Tool 5: filter_and_score_candidates (PRD v3.4 R7 strict hard-constraint filtering)
+ * - Known hard-constraint violators are strictly excluded (never backfilled).
+ * - Remaining shops split deterministically into `verified` vs `pending` (with explicit missingChecks).
+ * - If hard `max_walk_min` is active, optionally queries real walking route for top 5 closest candidates.
  */
-export function toolFilterAndScoreCandidates(
+export async function toolFilterAndScoreCandidates(
   pois: TencentPoiItem[],
   amapPois: AmapV5Poi[],
   baiduPois: BaiduV3Poi[],
@@ -472,13 +479,25 @@ export function toolFilterAndScoreCandidates(
   opts: {
     localTime?: string;
     excludePoiIds?: string[];
+    constraints?: AiConstraint[];
+    origin?: { lat: number; lng: number };
+    tencentKey?: string;
+    amapKey?: string;
   }
-): AiCandidateShop[] {
+): Promise<AiCandidateShop[]> {
   const excludedSet = new Set(opts.excludePoiIds ?? []);
   const recentNormSet = new Set(taste.recentShopNames.map((n) => normalizeNameForMatch(n)).filter(Boolean));
   const avoidLower = plan.avoidKeywords.map((k) => k.toLowerCase().trim()).filter(Boolean);
+  const constraints = opts.constraints ?? [];
+  const hasHardWalkMin = constraints.some((c) => c.hard && c.kind === 'max_walk_min');
 
-  const candidates: AiCandidateShop[] = [];
+  const prelim: Array<{
+    poi: TencentPoiItem;
+    place: HydratedNearbyPlace;
+    inWishList: boolean;
+    wishRecommendedNoodle?: string;
+    recentlyEaten: boolean;
+  }> = [];
 
   for (const poi of pois) {
     if (excludedSet.has(poi.id)) continue;
@@ -495,6 +514,8 @@ export function toolFilterAndScoreCandidates(
     const stats = statsMap.get(poi.id) ?? {
       communityStats: { reviewCount: 0, avgScore: null, topTags: [] },
     };
+    if (stats.myStats?.revisit === 'no') continue;
+
     const amap =
       amapPois.length > 0
         ? matchAmapPoi(poi.title, poi.location.lat, poi.location.lng, amapPois)
@@ -520,57 +541,124 @@ export function toolFilterAndScoreCandidates(
       baidu: baidu ?? undefined,
     };
 
-    const openStatus = parseOpenStatus(amap?.openTime || amap?.openTimeWeek || baidu?.openTime, opts.localTime);
     const wishHit =
       taste.wishByPoiId.get(poi.id) ?? (normTitle ? taste.wishByNormName.get(normTitle) : undefined);
-    const inWishList = Boolean(wishHit);
-    const recentlyEaten = Boolean(normTitle && recentNormSet.has(normTitle));
 
-    // Deterministic composite score for Top-12 pre-selection
-    let score = 50;
-    if (amap?.rating) {
-      score += (amap.rating - 3.5) * 14; // 4.5 -> +14, 2.5 -> -14
+    prelim.push({
+      poi,
+      place,
+      inWishList: Boolean(wishHit),
+      wishRecommendedNoodle: wishHit?.recommendedNoodle,
+      recentlyEaten: Boolean(normTitle && recentNormSet.has(normTitle)),
+    });
+  }
+
+  // On-demand walking route verification for top 5 closest shops ONLY when hard max_walk_min is set
+  const walkMinMap = new Map<string, number>();
+  if (hasHardWalkMin && opts.origin && (opts.tencentKey || opts.amapKey)) {
+    const topForWalk = prelim.slice(0, 5);
+    const routeResults = await Promise.allSettled(
+      topForWalk.map((item) =>
+        queryPlaceRoute({
+          tencentKey: opts.tencentKey,
+          amapKey: opts.amapKey,
+          mode: 'walking',
+          from: opts.origin!,
+          to: item.place.location,
+          city: item.place.city,
+        })
+      )
+    );
+    routeResults.forEach((res, idx) => {
+      if (res.status === 'fulfilled' && res.value) {
+        walkMinMap.set(topForWalk[idx].place.id, res.value.durationMin);
+      }
+    });
+  }
+
+  const candidates: AiCandidateShop[] = [];
+  for (const item of prelim) {
+    const { place, inWishList, wishRecommendedNoodle, recentlyEaten } = item;
+    const effectiveCost = place.amap?.cost ?? place.baidu?.cost ?? null;
+    const verifiedWalkMin = walkMinMap.get(place.id);
+    const mergedTags = Array.from(
+      new Set([
+        ...(place.amap?.tags ?? []),
+        ...(place.baidu?.tags ?? []),
+        ...place.communityStats.topTags,
+      ])
+    );
+
+    const audit = evaluateCandidateConstraints(
+      {
+        id: place.id,
+        title: place.title,
+        category: place.category,
+        distance: place.distance,
+        cost: effectiveCost,
+        openTime: place.amap?.openTime ?? place.baidu?.openTime,
+        openTimeWeek: place.amap?.openTimeWeek,
+        tags: mergedTags,
+        verifiedWalkMin,
+      },
+      constraints,
+      { localTime: opts.localTime }
+    );
+
+    // Strictly drop known hard-constraint violators!
+    if (!audit.eligible || audit.bucket === 'excluded') {
+      continue;
     }
-    if (baidu?.rating) {
-      score += (baidu.rating - 3.5) * (amap?.rating ? 7 : 12);
+
+    const openStatus = audit.openStatus;
+
+    // Composite ranking score (verified bucket always sorts ahead of pending bucket)
+    let score = audit.bucket === 'verified' ? 80 : 40;
+    if (place.amap?.rating) {
+      score += (place.amap.rating - 3.5) * 14;
     }
-    if (baidu?.commentNum && baidu.commentNum >= 20) {
-      score += Math.min(6, Math.log10(baidu.commentNum) * 2.2);
+    if (place.baidu?.rating) {
+      score += (place.baidu.rating - 3.5) * (place.amap?.rating ? 7 : 12);
     }
-    if (stats.communityStats.avgScore !== null) {
-      score += (stats.communityStats.avgScore - 3.5) * 12;
+    if (place.baidu?.commentNum && place.baidu.commentNum >= 20) {
+      score += Math.min(6, Math.log10(place.baidu.commentNum) * 2.2);
     }
-    if (stats.myStats) {
-      if (stats.myStats.revisit === 'must') score += 10;
-      if (stats.myStats.revisit === 'no') continue; // extra safeguard
+    if (place.communityStats.avgScore !== null) {
+      score += (place.communityStats.avgScore - 3.5) * 12;
     }
+    if (place.myStats?.revisit === 'must') score += 10;
     if (inWishList && plan.checkWishList) score += 18;
     if (openStatus === 'open') score += 10;
     else if (openStatus === 'closing_soon') score += 2;
-    else if (openStatus === 'closed') score -= plan.mustBeOpenNow ? 26 : 10;
+    else if (openStatus === 'closed' || openStatus === 'midday_break') score -= 24;
 
-    const effectiveCost = amap?.cost ?? baidu?.cost ?? null;
     if (plan.maxPrice && effectiveCost) {
       if (effectiveCost <= plan.maxPrice) score += 10;
       else if (effectiveCost <= plan.maxPrice * 1.25) score -= 4;
       else score -= 18;
     }
 
-    // Distance preference (closer is better)
     score += Math.max(-10, 12 - place.distance / 220);
-
-    // Light penalty if eaten in last 7 days so AI suggests variety
     if (recentlyEaten) score -= 8;
 
     candidates.push({
       place,
       openStatus,
       inWishList,
-      wishRecommendedNoodle: wishHit?.recommendedNoodle,
+      wishRecommendedNoodle,
       recentlyEaten,
       preScore: Number(score.toFixed(1)),
+      bucket: audit.bucket,
+      matchedCount: audit.matchedCount,
+      pendingCount: audit.pendingCount,
+      evidenceTags: audit.evidenceTags,
+      missingChecks: audit.missingChecks,
+      verifiedWalkMin,
     });
   }
 
-  return candidates.sort((a, b) => b.preScore - a.preScore).slice(0, 12);
+  return candidates.sort((a, b) => {
+    if (a.bucket !== b.bucket) return a.bucket === 'verified' ? -1 : 1;
+    return b.preScore - a.preScore;
+  }).slice(0, 14);
 }

@@ -6,6 +6,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  allocateNextSeqNode,
+  evaluateCandidateNode,
+  initV34SchemaNode,
+  parseConstraintsNode,
+  processSyncV2Node,
+  publishContributionNode,
+  revokeContributionNode,
+  revokePublicMediaNode,
+  rowToContributionNode,
+  type NodeAiConstraint,
+  type NodeSyncV2Op,
+  type PublicContributionScope,
+} from './v34.js';
 
 interface AuthUser {
   id: string;
@@ -165,6 +179,8 @@ ensureColumn('wishes', 'address', 'TEXT');
 ensureColumn('wishes', 'tel', 'TEXT');
 ensureColumn('wishes', 'lat', 'REAL');
 ensureColumn('wishes', 'lng', 'REAL');
+
+initV34SchemaNode(db, ensureColumn);
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
 const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
@@ -544,6 +560,13 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-node',
+    protocolVersion: '3.4',
+    capabilities: {
+      syncV2: true,
+      contributions: true,
+      trash: true,
+      strictAi: true,
+    },
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
     amapEnabled: Boolean(AMAP_WEB_KEY),
@@ -1058,45 +1081,44 @@ app.get('/api/places/nearby', async (c) => {
     const pois = res.data ?? [];
     const currentUser = resolveOptionalUser(c.req.header('Authorization'));
 
-    let matchedRows: Array<Record<string, unknown>> = [];
+    let contribRows: Array<Record<string, unknown>> = [];
+    let myEntryRows: Array<Record<string, unknown>> = [];
     if (pois.length > 0) {
       const poiIds = pois.map((p) => p.id);
       const names = Array.from(new Set(pois.map((p) => p.title.trim()).filter(Boolean)));
       const idPh = poiIds.map(() => '?').join(',');
       const namePh = names.map(() => '?').join(',');
-      matchedRows = db
+      contribRows = db
         .prepare(
-          `SELECT user_id, poi_id, shop_name, overall_score, revisit, tags_json, is_public_review, created_at
-           FROM entries
-           WHERE deleted_at IS NULL AND (poi_id IN (${idPh}) OR (poi_id IS NULL AND shop_name IN (${namePh})))
-           ORDER BY created_at DESC`
+          `SELECT poi_id, shop_name, overall_score
+           FROM public_contributions
+           WHERE revoked_at IS NULL AND (poi_id IN (${idPh}) OR shop_name IN (${namePh}))`
         )
         .all(...poiIds, ...names) as Array<Record<string, unknown>>;
+
+      if (currentUser) {
+        myEntryRows = db
+          .prepare(
+            `SELECT poi_id, shop_name, overall_score, revisit, created_at
+             FROM entries
+             WHERE user_id = ? AND deleted_at IS NULL AND trashed_at IS NULL
+               AND (poi_id IN (${idPh}) OR (poi_id IS NULL AND shop_name IN (${namePh})))
+             ORDER BY created_at DESC`
+          )
+          .all(currentUser.id, ...poiIds, ...names) as Array<Record<string, unknown>>;
+      }
     }
 
     const places = pois.map((poi) => {
-      const rows = matchedRows.filter(
+      const pub = contribRows.filter(
+        (r) => String(r.poi_id ?? '') === poi.id || String(r.shop_name).trim() === poi.title.trim()
+      );
+      let pubSum = 0;
+      for (const r of pub) pubSum += Number(r.overall_score);
+
+      const mine = myEntryRows.filter(
         (r) => String(r.poi_id ?? '') === poi.id || (!r.poi_id && String(r.shop_name).trim() === poi.title.trim())
       );
-      const pub = rows.filter((r) => Number(r.is_public_review ?? 1) === 1);
-      const tagFreq = new Map<string, number>();
-      let pubSum = 0;
-      for (const r of pub) {
-        pubSum += Number(r.overall_score);
-        try {
-          for (const t of JSON.parse(String(r.tags_json || '[]')) as string[]) {
-            tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
-          }
-        } catch {
-          // ignore
-        }
-      }
-      const topTags = Array.from(tagFreq.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([t]) => t);
-
-      const mine = currentUser ? rows.filter((r) => String(r.user_id) === currentUser.id) : [];
       const myStats =
         mine.length > 0
           ? {
@@ -1132,7 +1154,7 @@ app.get('/api/places/nearby', async (c) => {
         communityStats: {
           reviewCount: pub.length,
           avgScore: pub.length > 0 ? Number((pubSum / pub.length).toFixed(1)) : null,
-          topTags,
+          topTags: [] as string[],
         },
         amap: amap ?? undefined,
         baidu: baidu ?? undefined,
@@ -1315,6 +1337,7 @@ app.post('/api/ai/recommend', async (c) => {
       location?: { lat: number; lng: number; city?: string; district?: string; landmark?: string };
       localTime?: string;
       excludePoiIds?: string[];
+      constraints?: NodeAiConstraint[];
       tasteSummary?: {
         favoriteCategories?: string[];
         topTags?: string[];
@@ -1339,13 +1362,20 @@ app.post('/api/ai/recommend', async (c) => {
     c.req.query('format') !== 'json';
 
   const runNodeWorkflow = async (emit: (event: string, data: unknown) => void) => {
-    emit('stage', { step: 'planning', label: '正在读懂你的胃口与当下心情…' });
+    emit('stage', { step: 'planning', label: '正在解析你的条件与当下心情…' });
     const weather = await fetchAmapWeatherNode(body.location?.district, body.location?.city);
+    const constraints: NodeAiConstraint[] =
+      Array.isArray(body.constraints) && body.constraints.length > 0
+        ? body.constraints
+        : parseConstraintsNode(query);
+    const noSpicy = constraints.some((c) => c.kind === 'no_spicy');
+    const budgetC = constraints.find((c) => c.kind === 'max_price' && typeof c.value === 'number');
 
-    const kwFallback =
-      query.match(/拉面|牛肉面|重庆小面|拌面|意面|乌冬|米线|酸辣粉|刀削面/)?.[0] || '面馆';
-    const priceMatch = query.match(/(\d{2,3})\s*(?:元|块|以内|以下|左右|预算)/);
-    const maxPriceFallback = priceMatch ? Number(priceMatch[1]) : body.previousContext?.lastMaxPrice;
+    const kwFallback = noSpicy
+      ? query.match(/拉面|牛肉面|乌冬|拌面|意面|阳春面|刀削面/)?.[0] || '清汤面'
+      : query.match(/拉面|牛肉面|重庆小面|拌面|意面|乌冬|米线|酸辣粉|刀削面/)?.[0] || '面馆';
+    const maxPriceFallback =
+      typeof budgetC?.value === 'number' ? budgetC.value : body.previousContext?.lastMaxPrice;
 
     const llmPlan = await invokeNodeOpenAiTool<{
       empathyOpening?: string;
@@ -1403,11 +1433,11 @@ app.post('/api/ai/recommend', async (c) => {
       mode: mode as 'noodle' | 'all',
       radius,
       maxPrice,
-      mustBeOpenNow: true,
+      mustBeOpenNow: constraints.some((c) => c.kind === 'open_at' && c.hard),
       preferSoloFriendly: /一个人|一人食/.test(query),
-      preferLight: /清淡|清爽/.test(query),
-      preferSpicy: /辣|重口/.test(query),
-      avoidKeywords: [],
+      preferLight: /清淡|清爽/.test(query) || noSpicy,
+      preferSpicy: !noSpicy && /麻辣|重辣|特辣|想吃辣|嗜辣|酸辣|香辣|辣一点|辣的/.test(query),
+      avoidKeywords: noSpicy ? ['辣', '麻辣', '红油', '重庆小面', '酸辣粉'] : [],
       checkWishList: true,
     };
     const planMs = Date.now() - t0;
@@ -1529,64 +1559,105 @@ app.post('/api/ai/recommend', async (c) => {
         : null;
     const rankMs = Date.now() - tRank;
 
-    const placeById = new Map(hydrated.map((p) => [p.id, p]));
+    const evaluated = hydrated
+      .map((place) => ({
+        place,
+        evalRes: evaluateCandidateNode(
+          place.title,
+          place.category,
+          place.amap?.tags ?? [],
+          place.amap?.cost ?? null,
+          place.amap?.openTime,
+          place.distance,
+          constraints
+        ),
+      }))
+      .filter((x) => x.evalRes.bucket !== 'excluded');
+
+    const verifiedList = evaluated.filter((x) => x.evalRes.bucket === 'verified');
+    const pendingList = evaluated.filter((x) => x.evalRes.bucket === 'pending');
+
+    const toPick = (x: (typeof evaluated)[number], idx: number, badgeOverride?: string, dishOverride?: string, reasonOverride?: string) => ({
+      poiId: x.place.id,
+      matchScore: Math.max(76, 94 - idx * 4),
+      badge:
+        badgeOverride ||
+        (x.evalRes.bucket === 'verified'
+          ? idx === 0
+            ? '满足已设条件'
+            : '条件已核实'
+          : '部分待核实'),
+      suggestedDish:
+        dishOverride ||
+        (noSpicy
+          ? '清汤/不辣招牌面（点单可备注免辣）'
+          : x.place.amap?.tags[0]
+            ? `招牌${x.place.amap.tags[0]}`
+            : '店里招牌面'),
+      reason:
+        reasonOverride ||
+        `距你 ${x.place.distance < 1000 ? `${x.place.distance}m` : `${(x.place.distance / 1000).toFixed(1)}km`}${x.place.amap?.rating ? `，高德 ${x.place.amap.rating} 分` : ''}${x.place.amap?.cost ? `，人均约 ¥${x.place.amap.cost}` : ''}。`,
+      openStatus: 'unknown' as const,
+      inWishList: false,
+      bucket: x.evalRes.bucket as 'verified' | 'pending',
+      matchedCount: x.evalRes.matchedCount,
+      pendingCount: x.evalRes.pendingCount,
+      evidenceTags: x.evalRes.evidenceTags,
+      missingChecks: x.evalRes.missingChecks,
+      place: x.place,
+    });
+
+    const evalById = new Map(evaluated.map((x) => [x.place.id, x]));
     const usedIds = new Set<string>();
-    const picks: Array<{
-      poiId: string;
-      matchScore: number;
-      badge: string;
-      suggestedDish: string;
-      reason: string;
-      openStatus: 'unknown';
-      inWishList: boolean;
-      place: (typeof hydrated)[number];
-    }> = [];
+    const picks: Array<ReturnType<typeof toPick>> = [];
 
     for (const rawPick of llmRank?.picks ?? []) {
-      const place = placeById.get(rawPick.poiId);
-      if (!place || usedIds.has(place.id)) continue;
-      usedIds.add(place.id);
-      picks.push({
-        poiId: place.id,
-        matchScore: Math.max(60, Math.min(99, Math.round(Number(rawPick.matchScore) || 88))),
-        badge: (rawPick.badge || '精选推荐').slice(0, 10),
-        suggestedDish: (rawPick.suggestedDish || '店里招牌面').slice(0, 28),
-        reason: (rawPick.reason || '很贴合你当下的口味需求。').slice(0, 110),
-        openStatus: 'unknown',
-        inWishList: false,
-        place,
-      });
+      const found = evalById.get(rawPick.poiId);
+      if (!found || found.evalRes.bucket !== 'verified' || usedIds.has(found.place.id)) continue;
+      usedIds.add(found.place.id);
+      const safeDish =
+        noSpicy && /(辣|红油|藤椒|泡椒|剁椒|担担|酸辣|麻辣)/.test(rawPick.suggestedDish || '')
+          ? '清汤/不辣招牌面'
+          : (rawPick.suggestedDish || '店里招牌面').slice(0, 28);
+      picks.push(toPick(found, picks.length, rawPick.badge?.slice(0, 10), safeDish, rawPick.reason?.slice(0, 110)));
     }
 
-    for (let i = 0; i < hydrated.length && picks.length < Math.min(4, hydrated.length); i += 1) {
-      const place = hydrated[i];
-      if (usedIds.has(place.id)) continue;
-      usedIds.add(place.id);
-      picks.push({
-        poiId: place.id,
-        matchScore: Math.max(76, 94 - picks.length * 4),
-        badge: picks.length === 0 ? '最合当下胃口' : place.amap?.rating && place.amap.rating >= 4.4 ? '高德高分' : '附近顺路',
-        suggestedDish: place.amap?.tags[0] ? `招牌${place.amap.tags[0]}` : '店里招牌面',
-        reason: `距你 ${place.distance < 1000 ? `${place.distance}m` : `${(place.distance / 1000).toFixed(1)}km`}${place.amap?.rating ? `，高德 ${place.amap.rating} 分` : ''}${place.amap?.cost ? `，人均约 ¥${place.amap.cost}` : ''}，热乎吃碗面正合适。`,
-        openStatus: 'unknown',
-        inWishList: false,
-        place,
-      });
+    for (const item of verifiedList) {
+      if (picks.length >= 4) break;
+      if (usedIds.has(item.place.id)) continue;
+      usedIds.add(item.place.id);
+      picks.push(toPick(item, picks.length));
+    }
+
+    const pendingPicks = pendingList.slice(0, 4).map((x, idx) => toPick(x, idx));
+    const relaxSuggestions: Array<{ label: string; action: 'show_pending' | 'widen_radius' | 'raise_budget' | 'switch_all'; value?: number }> = [];
+    if (picks.length === 0) {
+      if (pendingPicks.length > 0) relaxSuggestions.push({ label: `查看 ${pendingPicks.length} 家待核实门店`, action: 'show_pending' });
+      if (radius < 4000) relaxSuggestions.push({ label: '扩大搜索范围到 4km', action: 'widen_radius', value: 4000 });
+      if (typeof budgetC?.value === 'number' && budgetC.hard) {
+        relaxSuggestions.push({ label: `放宽预算至 ¥${budgetC.value + 15}`, action: 'raise_budget', value: budgetC.value + 15 });
+      }
     }
 
     const usedLlm = Boolean(llmPlan || llmRank);
     const result = {
       plan,
+      constraints,
       weather: weather ?? undefined,
-      summaryTip: llmRank?.summaryTip?.trim() || '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～',
+      summaryTip:
+        picks.length === 0
+          ? '按你设定的硬条件，附近暂时没有所有项都核实通过的门店，可以先看看下方待确认门店或放宽一个非忌口条件。'
+          : llmRank?.summaryTip?.trim() || '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～',
       picks,
+      pendingPicks,
+      relaxSuggestions,
       followUpChips:
         Array.isArray(llmRank?.followUpChips) && llmRank.followUpChips.length > 0
           ? llmRank.followUpChips.slice(0, 3)
           : ['换更近一点的', '预算再低一点', '换个口味看看'],
       provider: (usedLlm ? 'primary' : 'fallback') as 'primary' | 'fallback',
       modelName: usedLlm ? AI_MODEL : 'rule-fallback',
-      candidateCount: hydrated.length,
+      candidateCount: evaluated.length,
       timingMs: { plan: planMs, tools: toolsMs, rank: rankMs, total: Date.now() - t0 },
     };
     emit('result', result);
@@ -1657,59 +1728,44 @@ app.get('/api/places/:poiId/reviews', async (c) => {
     amapFallback = matchAmapPoiNode(shopName, qLat, qLng, list);
   }
 
-  const sql = shopName
-    ? `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
-       WHERE e.deleted_at IS NULL AND (e.poi_id = ? OR (e.poi_id IS NULL AND e.shop_name = ?))
-       ORDER BY e.eaten_at DESC, e.created_at DESC LIMIT 50`
-    : `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
-       WHERE e.deleted_at IS NULL AND e.poi_id = ?
-       ORDER BY e.eaten_at DESC, e.created_at DESC LIMIT 50`;
+  const contribSql = shopName
+    ? `SELECT * FROM public_contributions WHERE revoked_at IS NULL AND (poi_id = ? OR shop_name = ?) ORDER BY published_at DESC LIMIT 50`
+    : `SELECT * FROM public_contributions WHERE revoked_at IS NULL AND poi_id = ? ORDER BY published_at DESC LIMIT 50`;
+  const pubRows = (shopName
+    ? db.prepare(contribSql).all(poiId, shopName)
+    : db.prepare(contribSql).all(poiId)) as Array<Record<string, unknown>>;
 
-  const rows = (shopName
-    ? db.prepare(sql).all(poiId, shopName)
-    : db.prepare(sql).all(poiId)) as Array<Record<string, unknown>>;
-
-  const pub = rows.filter((r) => Number(r.is_public_review ?? 1) === 1);
-  const mine = currentUser ? rows.filter((r) => String(r.user_id) === currentUser.id) : [];
-
-  let sum = 0;
-  let mustCount = 0;
-  const subSums = { noodle: 0, soupOrSauce: 0, toppings: 0, vibe: 0, count: 0 };
-  const tagFreq = new Map<string, number>();
-
-  for (const r of pub) {
-    sum += Number(r.overall_score);
-    if (r.revisit === 'must') mustCount += 1;
-    if (r.sub_scores_json) {
-      try {
-        const s = JSON.parse(String(r.sub_scores_json)) as Record<string, number>;
-        if (typeof s.noodle === 'number') {
-          subSums.noodle += s.noodle;
-          subSums.soupOrSauce += s.soupOrSauce ?? 0;
-          subSums.toppings += s.toppings ?? 0;
-          subSums.vibe += s.vibe ?? 0;
-          subSums.count += 1;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      for (const t of JSON.parse(String(r.tags_json || '[]')) as string[]) {
-        tagFreq.set(t, (tagFreq.get(t) ?? 0) + 1);
-      }
-    } catch {
-      // ignore
-    }
+  let mineRows: Array<Record<string, unknown>> = [];
+  if (currentUser) {
+    const mySql = shopName
+      ? `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
+         WHERE e.user_id = ? AND e.deleted_at IS NULL AND e.trashed_at IS NULL
+           AND (e.poi_id = ? OR (e.poi_id IS NULL AND e.shop_name = ?))
+         ORDER BY e.eaten_at DESC, e.created_at DESC LIMIT 30`
+      : `SELECT e.*, u.nickname FROM entries e JOIN users u ON u.id = e.user_id
+         WHERE e.user_id = ? AND e.deleted_at IS NULL AND e.trashed_at IS NULL AND e.poi_id = ?
+         ORDER BY e.eaten_at DESC, e.created_at DESC LIMIT 30`;
+    mineRows = (shopName
+      ? db.prepare(mySql).all(currentUser.id, poiId, shopName)
+      : db.prepare(mySql).all(currentUser.id, poiId)) as Array<Record<string, unknown>>;
   }
 
-  const fmt = (r: Record<string, unknown>, isMine: boolean) => {
+  let sum = 0;
+  let scoreOnlyCount = 0;
+  let shortReviewCount = 0;
+  for (const r of pubRows) {
+    sum += Number(r.overall_score);
+    if (r.scope === 'short_review') shortReviewCount += 1;
+    else scoreOnlyCount += 1;
+  }
+
+  const fmtMine = (r: Record<string, unknown>) => {
     const photos = JSON.parse(String(r.photos_json || '[]')) as string[];
     const tags = JSON.parse(String(r.tags_json || '[]')) as string[];
     return {
       id: String(r.id),
-      isMine,
-      authorLabel: isMine ? `${String(r.nickname)}（我）` : maskNicknameNode(String(r.nickname)),
+      isMine: true,
+      authorLabel: `${String(r.nickname)}（我）`,
       noodleName: String(r.noodle_name),
       category: String(r.category),
       overallScore: Number(r.overall_score),
@@ -1725,27 +1781,35 @@ app.get('/api/places/:poiId/reviews', async (c) => {
 
   return c.json({
     summary: {
-      reviewCount: pub.length,
-      avgScore: pub.length > 0 ? Number((sum / pub.length).toFixed(1)) : null,
-      revisitMustPercent: pub.length > 0 ? Math.round((mustCount / pub.length) * 100) : 0,
-      subScoreAvg:
-        subSums.count > 0
-          ? {
-              noodle: Number((subSums.noodle / subSums.count).toFixed(1)),
-              soupOrSauce: Number((subSums.soupOrSauce / subSums.count).toFixed(1)),
-              toppings: Number((subSums.toppings / subSums.count).toFixed(1)),
-              vibe: Number((subSums.vibe / subSums.count).toFixed(1)),
-            }
-          : null,
-      topTags: Array.from(tagFreq.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 8)
-        .map(([tag, count]) => ({ tag, count })),
+      reviewCount: pubRows.length,
+      scoreOnlyCount,
+      shortReviewCount,
+      avgScore: pubRows.length > 0 ? Number((sum / pubRows.length).toFixed(1)) : null,
+      revisitMustPercent: 0,
+      subScoreAvg: null,
+      topTags: [],
     },
-    myReviews: mine.map((r) => fmt(r, true)),
-    publicReviews: pub
-      .filter((r) => !currentUser || String(r.user_id) !== currentUser.id)
-      .map((r) => fmt(r, false)),
+    myReviews: mineRows.map(fmtMine),
+    publicReviews: pubRows
+      .filter((r) => r.scope === 'short_review')
+      .map((r) => ({
+        id: String(r.id),
+        entryId: String(r.entry_id),
+        isMine: Boolean(currentUser && String(r.user_id) === currentUser.id),
+        authorLabel:
+          currentUser && String(r.user_id) === currentUser.id
+            ? `${String(r.author_label)}（我已公开）`
+            : String(r.author_label || maskNicknameNode('面友')),
+        noodleName: String(r.noodle_name),
+        category: String(r.category),
+        overallScore: Number(r.overall_score),
+        revisit: (Number(r.overall_score) >= 4 ? 'must' : 'maybe') as 'must' | 'maybe' | 'no',
+        tags: [] as string[],
+        eatenAt: new Date(Number(r.published_at)).toISOString().slice(0, 10),
+        note: String(r.short_comment ?? ''),
+        coverPhoto: r.public_photo_url ? String(r.public_photo_url) : undefined,
+        publishedAt: Number(r.published_at),
+      })),
     amap: amapFallback ?? undefined,
   });
 });
@@ -1847,6 +1911,30 @@ app.get('/api/uploads/:id', (c) => {
   if (!/^[a-zA-Z0-9._-]+$/.test(id)) {
     return c.json({ error: '无效图片路径' }, 400);
   }
+  const meta = db
+    .prepare('SELECT user_id, content_type, visibility, revoked_at FROM media_meta WHERE id = ?')
+    .get(id) as
+    | { user_id: string; content_type: string; visibility: string; revoked_at: number | null }
+    | undefined;
+
+  if (meta?.revoked_at) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: '该公开图片已被作者撤回' }, 410);
+  }
+
+  const isPublic = meta ? meta.visibility === 'public' : id.startsWith('pub-');
+  if (!isPublic) {
+    const user = resolveOptionalUser(c.req.header('Authorization'));
+    if (!user) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: '私密手账照片需要登录后才能查看' }, 401);
+    }
+    if (meta && meta.user_id !== user.id) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: '无权访问其他用户的私密照片' }, 403);
+    }
+  }
+
   const filePath = path.join(UPLOADS_DIR, id);
   if (!fs.existsSync(filePath)) {
     return c.json({ error: '图片不存在' }, 404);
@@ -1854,8 +1942,9 @@ app.get('/api/uploads/:id', (c) => {
   const data = fs.readFileSync(filePath);
   return new Response(data, {
     headers: {
-      'Content-Type': extToMime(path.extname(id)),
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Type': meta?.content_type || extToMime(path.extname(id)),
+      'Cache-Control': isPublic ? 'public, max-age=3600' : 'private, no-store',
+      ...(isPublic ? {} : { Vary: 'Authorization' }),
       'Access-Control-Allow-Origin': '*',
     },
   });
@@ -1941,15 +2030,124 @@ app.post('/api/uploads', requireAuth, async (c) => {
       return c.json({ error: '单张图片不能超过 2.5MB' }, 400);
     }
 
+    const user = c.get('user');
     const ext =
       contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
     const id = `${crypto.randomUUID()}.${ext}`;
     fs.writeFileSync(path.join(UPLOADS_DIR, id), bytes);
+    db.prepare(
+      `INSERT INTO media_meta (id, user_id, content_type, visibility, created_at)
+       VALUES (?, ?, ?, 'private', ?)`
+    ).run(id, user.id, contentType, Date.now());
 
-    return c.json({ id, url: `/api/uploads/${id}`, backend: 'disk' }, 201);
+    return c.json({ id, url: `/api/uploads/${id}`, backend: 'disk', visibility: 'private' }, 201);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '图片上传失败' }, 400);
   }
+});
+
+// --- R1: Public Review Contributions ---
+app.get('/api/contributions/mine', requireAuth, (c) => {
+  const user = c.get('user');
+  const allRows = db
+    .prepare('SELECT * FROM public_contributions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200')
+    .all(user.id) as Array<Record<string, unknown>>;
+  const active = allRows.filter((r) => r.revoked_at == null).map(rowToContributionNode);
+  const revoked = allRows.filter((r) => r.revoked_at != null).map(rowToContributionNode);
+  const activeEntryIds = new Set(active.map((a) => a.entryId));
+  const legacyRows = db
+    .prepare(
+      `SELECT id, noodle_name, shop_name, poi_id, overall_score, eaten_at
+       FROM entries WHERE user_id = ? AND deleted_at IS NULL AND trashed_at IS NULL
+         AND is_homemade = 0 AND is_public_review = 1
+       ORDER BY eaten_at DESC, updated_at DESC LIMIT 100`
+    )
+    .all(user.id) as Array<Record<string, unknown>>;
+  const legacyPending = legacyRows
+    .filter((r) => !activeEntryIds.has(String(r.id)))
+    .map((r) => ({
+      id: String(r.id),
+      noodleName: String(r.noodle_name),
+      shopName: String(r.shop_name),
+      poiId: r.poi_id ? String(r.poi_id) : undefined,
+      overallScore: Number(r.overall_score),
+      eatenAt: String(r.eaten_at),
+    }));
+  return c.json({ active, revoked, legacyPending });
+});
+
+app.post('/api/contributions', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req
+    .json<{
+      entryId?: string;
+      scope?: PublicContributionScope;
+      shortComment?: string;
+      poiId?: string;
+      sourcePhotoUrl?: string;
+      photoDataUrl?: string;
+      keepExistingPhoto?: boolean;
+    }>()
+    .catch(() => null);
+  if (!body?.entryId) return c.json({ error: '缺少手账 ID' }, 400);
+  try {
+    const contribution = publishContributionNode(db, UPLOADS_DIR, user, maskNicknameNode, {
+      entryId: body.entryId,
+      scope: body.scope === 'short_review' ? 'short_review' : 'score_only',
+      shortComment: body.shortComment,
+      poiId: body.poiId,
+      sourcePhotoUrl: body.sourcePhotoUrl,
+      photoDataUrl: body.photoDataUrl,
+      keepExistingPhoto: body.keepExistingPhoto,
+    });
+    return c.json({ contribution }, 201);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '发布公开评价失败' }, 400);
+  }
+});
+
+app.post('/api/contributions/:entryId/revoke', requireAuth, (c) => {
+  const user = c.get('user');
+  const res = revokeContributionNode(db, UPLOADS_DIR, user.id, c.req.param('entryId'));
+  return c.json({ ok: true, ...res });
+});
+
+app.post('/api/contributions/revoke-all', requireAuth, (c) => {
+  const user = c.get('user');
+  const rows = db
+    .prepare('SELECT entry_id, public_photo_id FROM public_contributions WHERE user_id = ? AND revoked_at IS NULL')
+    .all(user.id) as Array<{ entry_id: string; public_photo_id: string | null }>;
+  const now = Date.now();
+  db.prepare(
+    'UPDATE public_contributions SET revoked_at = ?, updated_at = ?, public_photo_url = NULL WHERE user_id = ? AND revoked_at IS NULL'
+  ).run(now, now, user.id);
+  for (const r of rows) {
+    if (r.public_photo_id) revokePublicMediaNode(db, UPLOADS_DIR, user.id, r.public_photo_id);
+  }
+  db.prepare('UPDATE entries SET is_public_review = 0 WHERE user_id = ? AND is_public_review = 1').run(user.id);
+  return c.json({ ok: true, revokedCount: rows.length });
+});
+
+app.post('/api/contributions/dismiss-legacy', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json<{ entryIds?: string[] }>().catch(() => null);
+  if (Array.isArray(body?.entryIds) && body.entryIds.length > 0) {
+    const clean = body.entryIds.slice(0, 100);
+    const ph = clean.map(() => '?').join(',');
+    db.prepare(`UPDATE entries SET is_public_review = 0 WHERE user_id = ? AND id IN (${ph})`).run(user.id, ...clean);
+    return c.json({ ok: true, cleared: clean.length });
+  }
+  db.prepare('UPDATE entries SET is_public_review = 0 WHERE user_id = ? AND is_public_review = 1').run(user.id);
+  return c.json({ ok: true, cleared: 0 });
+});
+
+// --- R3 & R5: Sync v2 ---
+app.post('/api/sync/v2', requireAuth, async (c) => {
+  const user = c.get('user');
+  const body = await c.req
+    .json<{ cursor?: number; limit?: number; ops?: NodeSyncV2Op[] }>()
+    .catch(() => null);
+  return c.json(processSyncV2Node(db, UPLOADS_DIR, user, body ?? {}));
 });
 
 app.post('/api/sync', requireAuth, async (c) => {
@@ -2008,6 +2206,7 @@ app.post('/api/sync', requireAuth, async (c) => {
     const existing = getEntryUpdated.get(user.id, item.id) as { updated_at: number } | undefined;
     if (existing && existing.updated_at > item.updatedAt) continue;
 
+    const seq = allocateNextSeqNode(db, user.id);
     upsertEntry.run(
       item.id,
       user.id,
@@ -2031,11 +2230,12 @@ app.post('/api/sync', requireAuth, async (c) => {
       item.shopAddress ?? null,
       typeof item.shopLat === 'number' ? item.shopLat : null,
       typeof item.shopLng === 'number' ? item.shopLng : null,
-      item.isPublicReview === false ? 0 : 1,
+      0,
       Number(item.createdAt ?? item.updatedAt),
       item.updatedAt,
       item.deletedAt ?? null
     );
+    db.prepare('UPDATE entries SET server_version = server_version + 1, change_seq = ? WHERE user_id = ? AND id = ?').run(seq, user.id, item.id);
   }
 
   const getWishUpdated = db.prepare(
@@ -2069,6 +2269,7 @@ app.post('/api/sync', requireAuth, async (c) => {
     const existing = getWishUpdated.get(user.id, w.id) as { updated_at: number } | undefined;
     if (existing && existing.updated_at > w.updatedAt) continue;
 
+    const wSeq = allocateNextSeqNode(db, user.id);
     upsertWish.run(
       w.id,
       user.id,
@@ -2088,6 +2289,7 @@ app.post('/api/sync', requireAuth, async (c) => {
       w.updatedAt,
       w.deletedAt ?? null
     );
+    db.prepare('UPDATE wishes SET server_version = server_version + 1, change_seq = ? WHERE user_id = ? AND id = ?').run(wSeq, user.id, w.id);
   }
 
   const entryRows = db

@@ -8,8 +8,11 @@ import type {
   NoodleEntry,
   PlaceReviewsResponse,
   PlaceRouteResponse,
+  PublicContribution,
+  PublicContributionScope,
   ResolvedLocation,
   RouteMode,
+  SyncV2Op,
   WishItem,
 } from '../types/noodle';
 
@@ -134,6 +137,131 @@ export function apiSync(
     {
       method: 'POST',
       body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+// --- v3.4 R3 Sync v2 & R1 Public Contributions API ---
+export interface SyncV2AppliedAck {
+  opId: string;
+  entityType: 'entry' | 'wish' | 'contribution';
+  entityId: string;
+  action: SyncV2Op['action'];
+  localRev: number;
+  serverVersion: number;
+  changeSeq: number;
+}
+
+export interface SyncV2ServerConflict {
+  opId: string;
+  entityType: 'entry' | 'wish';
+  entityId: string;
+  action: SyncV2Op['action'];
+  localRev: number;
+  reason: 'version_mismatch' | 'trashed_on_server' | 'purged_on_server';
+  serverVersion: number;
+  serverRecord: NoodleEntry | WishItem;
+}
+
+export interface SyncV2Response {
+  serverTime: number;
+  storage: 'r2' | 'd1' | 'disk';
+  nextCursor: number;
+  hasMore: boolean;
+  applied: SyncV2AppliedAck[];
+  conflicts: SyncV2ServerConflict[];
+  entries: NoodleEntry[];
+  wishes: WishItem[];
+  contributions: PublicContribution[];
+  legacyPendingCount: number;
+}
+
+export function apiSyncV2(
+  token: string,
+  payload: { cursor: number; limit?: number; ops: SyncV2Op[] },
+  signal?: AbortSignal
+): Promise<SyncV2Response> {
+  return apiRequest<SyncV2Response>(
+    '/api/sync/v2',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    },
+    token
+  );
+}
+
+export interface LegacyPendingReviewItem {
+  id: string;
+  noodleName: string;
+  shopName: string;
+  poiId?: string;
+  overallScore: number;
+  eatenAt: string;
+}
+
+export function apiListMyContributions(token: string): Promise<{
+  active: PublicContribution[];
+  revoked: PublicContribution[];
+  legacyPending: LegacyPendingReviewItem[];
+}> {
+  return apiRequest('/api/contributions/mine', { method: 'GET' }, token);
+}
+
+export function apiPublishContribution(
+  token: string,
+  payload: {
+    entryId: string;
+    scope: PublicContributionScope;
+    shortComment?: string;
+    poiId?: string;
+    shopName?: string;
+    noodleName?: string;
+    category?: string;
+    overallScore?: number;
+    sourcePhotoUrl?: string;
+    photoDataUrl?: string;
+    keepExistingPhoto?: boolean;
+  }
+): Promise<{ contribution: PublicContribution }> {
+  return apiRequest(
+    '/api/contributions',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export function apiRevokeContribution(
+  token: string,
+  entryId: string
+): Promise<{ ok: boolean; revoked: boolean }> {
+  return apiRequest(
+    `/api/contributions/${encodeURIComponent(entryId)}/revoke`,
+    { method: 'POST' },
+    token
+  );
+}
+
+export function apiRevokeAllContributions(
+  token: string
+): Promise<{ ok: boolean; revokedCount: number }> {
+  return apiRequest('/api/contributions/revoke-all', { method: 'POST' }, token);
+}
+
+export function apiDismissLegacyReviews(
+  token: string,
+  entryIds?: string[]
+): Promise<{ ok: boolean; cleared: number }> {
+  return apiRequest(
+    '/api/contributions/dismiss-legacy',
+    {
+      method: 'POST',
+      body: JSON.stringify({ entryIds }),
     },
     token
   );

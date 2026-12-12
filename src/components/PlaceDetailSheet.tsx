@@ -24,13 +24,14 @@ import {
   type ResolvedLocation,
   type WishItem,
 } from '../types/noodle';
-import { apiPlaceReviews, resolveApiUrl } from '../services/api';
+import { apiPlaceReviews } from '../services/api';
 import {
   copyToClipboard,
   formatDistance,
   getExternalReviewLinks,
   getMapNavLinks,
 } from '../utils/location';
+import { AuthImage } from './AuthImage';
 import { BowlScoreIcon, RubberStamp } from './icons/NoodleIcons';
 
 const PlaceRoutePanel = lazy(() =>
@@ -414,6 +415,7 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
           >
             <PlaceRoutePanel
               place={place}
+              openTime={refOpenTime}
               userLocation={userLocation}
               initialExpanded={initialRouteOpen}
             />
@@ -746,8 +748,8 @@ export const PlaceDetailSheet: React.FC<PlaceDetailSheetProps> = ({
                             )}
                           </div>
                           {rev.coverPhoto && (
-                            <img
-                              src={resolveApiUrl(rev.coverPhoto)}
+                            <AuthImage
+                              src={rev.coverPhoto}
                               alt={rev.noodleName}
                               className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#EAE0D2]"
                             />

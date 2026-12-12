@@ -12,9 +12,11 @@ export interface BadgeStatus {
 export interface NoodleStats {
   totalCount: number;
   monthCount: number;
-  avgScore: number;
+  avgScore: number | null;
   totalSpent: number;
+  pricedCount: number;
   soloPercent: number;
+  soloSampleCount: number;
   favoriteCategory: NoodleCategory | null;
   categoryCounts: { category: NoodleCategory; count: number; percent: number }[];
   redList: NoodleEntry[];
@@ -22,7 +24,9 @@ export interface NoodleStats {
   badges: BadgeStatus[];
 }
 
-export function computeNoodleStats(entries: NoodleEntry[]): NoodleStats {
+export function computeNoodleStats(rawEntries: NoodleEntry[]): NoodleStats {
+  // PRD v3.4 R4 & §3.3: Strictly exclude samples, trashed, and deleted entries from all personal stats & badges
+  const entries = rawEntries.filter((e) => !e.isSample && !e.trashedAt && !e.deletedAt);
   const totalCount = entries.length;
   const now = new Date();
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -31,12 +35,18 @@ export function computeNoodleStats(entries: NoodleEntry[]): NoodleStats {
   const avgScore =
     totalCount > 0
       ? Number((entries.reduce((acc, e) => acc + e.overallScore, 0) / totalCount).toFixed(1))
-      : 0;
+      : null;
 
-  const totalSpent = entries.reduce((acc, e) => acc + (typeof e.price === 'number' ? e.price : 0), 0);
+  // Sum price in integer cents to avoid floating point drift; explicit 0 counts as recorded
+  const pricedEntries = entries.filter((e) => typeof e.price === 'number' && Number.isFinite(e.price) && e.price >= 0);
+  const pricedCount = pricedEntries.length;
+  const totalSpentCents = pricedEntries.reduce((acc, e) => acc + Math.round((e.price ?? 0) * 100), 0);
+  const totalSpent = Number((totalSpentCents / 100).toFixed(2));
 
-  const soloCount = entries.filter((e) => e.companion === 'solo').length;
-  const soloPercent = totalCount > 0 ? Math.round((soloCount / totalCount) * 100) : 0;
+  const companionEntries = entries.filter((e) => Boolean(e.companion));
+  const soloSampleCount = companionEntries.length;
+  const soloCount = companionEntries.filter((e) => e.companion === 'solo').length;
+  const soloPercent = soloSampleCount > 0 ? Math.round((soloCount / soloSampleCount) * 100) : 0;
 
   const map = new Map<NoodleCategory, number>();
   for (const e of entries) {
@@ -146,7 +156,9 @@ export function computeNoodleStats(entries: NoodleEntry[]): NoodleStats {
     monthCount,
     avgScore,
     totalSpent,
+    pricedCount,
     soloPercent,
+    soloSampleCount,
     favoriteCategory,
     categoryCounts,
     redList,

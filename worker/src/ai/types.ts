@@ -1,6 +1,7 @@
 import type { ExternalAmapInfo, ExternalBaiduInfo, PlaceStatsAggregation } from '../places';
+import type { AiConstraint } from './constraints';
 
-export type AiOpenStatus = 'open' | 'closing_soon' | 'closed' | 'unknown';
+export type AiOpenStatus = 'open' | 'closing_soon' | 'midday_break' | 'closed' | 'unknown';
 
 export interface AiTasteSummaryInput {
   favoriteCategories?: string[];
@@ -27,6 +28,7 @@ export interface AiRecommendRequest {
   };
   localTime?: string; // "HH:mm" or ISO string
   excludePoiIds?: string[];
+  constraints?: AiConstraint[]; // PRD v3.4 R7: explicit structured constraints editable by user
   tasteSummary?: AiTasteSummaryInput;
   previousContext?: {
     lastQuery: string;
@@ -90,6 +92,12 @@ export interface AiCandidateShop {
   wishRecommendedNoodle?: string;
   recentlyEaten: boolean;
   preScore: number;
+  bucket: 'verified' | 'pending';
+  matchedCount: number;
+  pendingCount: number;
+  evidenceTags: string[];
+  missingChecks: string[];
+  verifiedWalkMin?: number;
 }
 
 export interface AiRankedPickRaw {
@@ -114,7 +122,19 @@ export interface AiRecommendationPick {
   reason: string;
   openStatus: AiOpenStatus;
   inWishList: boolean;
+  bucket: 'verified' | 'pending';
+  matchedCount: number;
+  pendingCount: number;
+  evidenceTags: string[];
+  missingChecks: string[];
+  verifiedWalkMin?: number;
   place: HydratedNearbyPlace;
+}
+
+export interface AiRelaxSuggestion {
+  label: string;
+  action: 'show_pending' | 'widen_radius' | 'raise_budget' | 'switch_all';
+  value?: number;
 }
 
 export interface AiWeatherContext {
@@ -127,9 +147,12 @@ export interface AiWeatherContext {
 
 export interface AiRecommendResult {
   plan: AiSearchPlan;
+  constraints: AiConstraint[];
   weather?: AiWeatherContext;
   summaryTip: string;
   picks: AiRecommendationPick[];
+  pendingPicks: AiRecommendationPick[];
+  relaxSuggestions: AiRelaxSuggestion[];
   followUpChips: string[];
   provider: 'primary' | 'workers_ai' | 'fallback';
   modelName: string;

@@ -10,6 +10,7 @@
     "build:server": "tsc -p server/tsconfig.json",
     "start:node": "node --experimental-sqlite dist-server/index.js",
     "typecheck": "tsc --noEmit && tsc -p worker/tsconfig.json --noEmit && tsc -p server/tsconfig.json --noEmit",
+    "test": "vitest run",
     "preview": "vite preview --host",
     "db:migrate:local": "wrangler d1 migrations apply men-note-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply men-note-db --remote",
@@ -19,6 +20,7 @@
   "dependencies": {
     "@hono/node-server": "^1.13.8",
     "dexie": "^4.0.11",
+    "fflate": "^0.8.4",
     "hono": "^4.7.4",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
@@ -35,6 +37,7 @@
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^5.1.2",
     "wrangler": "^3.114.0"
   }
 }

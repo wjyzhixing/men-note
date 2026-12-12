@@ -1,12 +1,15 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Archive,
   Award,
   Check,
   CheckCircle2,
+  ChevronRight,
   Circle,
   Cloud,
   Copy,
-  Download,
+  Globe,
   Heart,
   MapPin,
   Navigation,
@@ -15,7 +18,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Upload,
   Utensils,
 } from 'lucide-react';
 import {
@@ -26,10 +28,9 @@ import {
   type SyncStatus,
   type WishItem,
 } from '../types/noodle';
-import { resolveApiUrl } from '../services/api';
 import { computeNoodleStats } from '../utils/stats';
-import { exportBackupToFile, parseBackupFile } from '../utils/backup';
 import { copyToClipboard, getMapNavLinks } from '../utils/location';
+import { AuthImage } from '../components/AuthImage';
 import {
   BowlScoreIcon,
   CategoryArtIcon,
@@ -46,14 +47,20 @@ interface PavilionPageProps {
   cloudSession: CloudSession | null;
   syncStatus: SyncStatus;
   pendingCount: number;
+  conflictCount: number;
+  trashCount: number;
+  publishedCount: number;
   onSelectEntry: (entry: NoodleEntry) => void;
   onAddWish: (item: Omit<WishItem, 'id' | 'visited' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onToggleWish: (item: WishItem) => Promise<void>;
   onDeleteWish: (id: string) => Promise<void>;
   onConvertWishToEntry: (item: WishItem) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  onImportBackup: (data: { entries: NoodleEntry[]; wishes: WishItem[] }) => Promise<void>;
   onOpenCloudModal: () => void;
+  onOpenPrivacyModal: () => void;
+  onOpenTrashModal: () => void;
+  onOpenBackupModal: () => void;
+  onOpenConflictModal: () => void;
   onManualSync: () => Promise<void>;
   onShowToast: (msg: string) => void;
 }
@@ -66,14 +73,20 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   cloudSession,
   syncStatus,
   pendingCount,
+  conflictCount,
+  trashCount,
+  publishedCount,
   onSelectEntry,
   onAddWish,
   onToggleWish,
   onDeleteWish,
   onConvertWishToEntry,
   onUpdateSettings,
-  onImportBackup,
   onOpenCloudModal,
+  onOpenPrivacyModal,
+  onOpenTrashModal,
+  onOpenBackupModal,
+  onOpenConflictModal,
   onManualSync,
   onShowToast,
 }) => {
@@ -85,11 +98,11 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   const [wishArea, setWishArea] = useState('');
   const [wishSource, setWishSource] = useState('小红书种草');
   const [wishMemo, setWishMemo] = useState('');
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const stats = useMemo(() => computeNoodleStats(entries), [entries]);
-  const pendingWishes = useMemo(() => wishes.filter((w) => !w.visited), [wishes]);
-  const doneWishes = useMemo(() => wishes.filter((w) => w.visited), [wishes]);
+  const realWishes = useMemo(() => wishes.filter((w) => !w.isSample), [wishes]);
+  const pendingWishes = useMemo(() => realWishes.filter((w) => !w.visited), [realWishes]);
+  const doneWishes = useMemo(() => realWishes.filter((w) => w.visited), [realWishes]);
 
   const handleCreateWish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,26 +120,6 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
     setWishMemo('');
     setShowAddWish(false);
     onShowToast('已加入你的想吃小清单，找个晴天去拔草吧！');
-  };
-
-  const handleExport = async () => {
-    exportBackupToFile(entries, wishes);
-    await onUpdateSettings({ lastBackupAt: Date.now() });
-    onShowToast('手账备份文件已导出，建议存到 iCloud 文件里哦');
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const parsed = await parseBackupFile(file);
-      await onImportBackup(parsed);
-      onShowToast(`已恢复 ${parsed.entries.length} 篇吃面手账和 ${parsed.wishes.length} 条想吃清单`);
-    } catch (err) {
-      onShowToast(err instanceof Error ? err.message : '备份文件解析失败');
-    } finally {
-      if (fileRef.current) fileRef.current.value = '';
-    }
   };
 
   return (
@@ -466,8 +459,8 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                       </span>
                       <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#F2EAE0] shrink-0">
                         {entry.photos[0] ? (
-                          <img
-                            src={resolveApiUrl(entry.photos[0])}
+                          <AuthImage
+                            src={entry.photos[0]}
                             alt={entry.noodleName}
                             className={`w-full h-full object-cover ${
                               entry.useFilmFilter ? 'film-filter' : ''
@@ -555,10 +548,14 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                 </div>
                 <div className="rounded-2xl bg-[#FDF6E3]/80 border border-[#EFE0B3] p-3 flex flex-col justify-between min-h-[78px]">
                   <div className="text-[11px] text-[#8C7C72]">平均喜爱度</div>
-                  <div className="font-hand text-3xl font-bold text-[#B17D1E] leading-none mt-1 tabular-nums">
-                    {stats.avgScore.toFixed(1)}{' '}
-                    <span className="text-xs font-sans font-normal">/ 5.0</span>
-                  </div>
+                  {stats.avgScore !== null ? (
+                    <div className="font-hand text-3xl font-bold text-[#B17D1E] leading-none mt-1 tabular-nums">
+                      {stats.avgScore.toFixed(1)}{' '}
+                      <span className="text-xs font-sans font-normal">/ 5.0</span>
+                    </div>
+                  ) : (
+                    <div className="text-[14px] font-bold text-[#B17D1E]/80 mt-1">还没有评分</div>
+                  )}
                 </div>
                 <div className="rounded-2xl bg-[#EEF4EE]/80 border border-[#CFE1D0] p-3 flex flex-col justify-between min-h-[78px]">
                   <div className="text-[11px] text-[#8C7C72]">最爱品类</div>
@@ -571,18 +568,23 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                 <div className="rounded-2xl bg-[#FAEEF0]/80 border border-[#EFCFD4] p-3 flex flex-col justify-between min-h-[78px]">
                   <div className="text-[11px] text-[#8C7C72]">一人食占比</div>
                   <div className="font-hand text-3xl font-bold text-[#B45664] leading-none mt-1 tabular-nums">
-                    {stats.soloPercent}%
+                    {stats.soloSampleCount > 0 ? `${stats.soloPercent}%` : '—'}
                   </div>
                 </div>
               </div>
-              {stats.totalSpent > 0 && (
-                <div className="mt-2.5 rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 flex items-center justify-between text-xs text-[#6B5B53]">
-                  <span>已记录的面食开销</span>
-                  <span className="font-mono-receipt font-bold text-[#3B2F2A]">
-                    ¥ {stats.totalSpent.toFixed(0)}
-                  </span>
-                </div>
-              )}
+              <div className="mt-2.5 rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 flex items-center justify-between text-xs text-[#6B5B53]">
+                <span>
+                  已记录面食开销
+                  {stats.totalCount > 0 && (
+                    <span className="ml-1 text-[10.5px] text-[#9A8B81]">
+                      （覆盖 {stats.pricedCount}/{stats.totalCount} 碗）
+                    </span>
+                  )}
+                </span>
+                <span className="font-mono-receipt font-bold text-[#3B2F2A]">
+                  {stats.pricedCount > 0 ? `¥ ${stats.totalSpent.toFixed(stats.totalSpent % 1 === 0 ? 0 : 1)}` : '未记价格'}
+                </span>
+              </div>
 
               {/* Category Distribution Bars */}
               {stats.categoryCounts.length > 0 && (
@@ -662,20 +664,50 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                 </div>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                    cloudSession
-                      ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
-                      : 'bg-[#FAF6F0] text-[#8C7C72] border-[#EAE0D2]'
+                    !cloudSession
+                      ? 'bg-[#FAF6F0] text-[#8C7C72] border-[#EAE0D2]'
+                      : conflictCount > 0 || syncStatus === 'conflict'
+                        ? 'bg-[#FFF7ED] text-[#B7791F] border-[#F0D6A8]'
+                        : syncStatus === 'error' || syncStatus === 'auth-expired'
+                          ? 'bg-[#FAEEF0] text-[#B45664] border-[#EFCFD4]'
+                          : syncStatus === 'offline' || syncStatus === 'pending' || pendingCount > 0 || syncStatus === 'syncing'
+                            ? 'bg-[#FDF6E3] text-[#B17D1E] border-[#EFE0B3]'
+                            : 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
                   }`}
                 >
-                  {cloudSession
-                    ? syncStatus === 'syncing'
+                  {!cloudSession
+                    ? '未登录'
+                    : syncStatus === 'syncing'
                       ? '同步中…'
-                      : pendingCount > 0
-                        ? `待上传 ${pendingCount} 条`
-                        : '已同步上云'
-                    : '未登录'}
+                      : conflictCount > 0 || syncStatus === 'conflict'
+                        ? `${conflictCount} 条冲突`
+                        : syncStatus === 'auth-expired'
+                          ? '登录已过期'
+                          : syncStatus === 'offline'
+                            ? pendingCount > 0
+                              ? `离线 · 待传 ${pendingCount}`
+                              : '当前离线'
+                            : syncStatus === 'error'
+                              ? '同步失败'
+                              : pendingCount > 0 || syncStatus === 'pending'
+                                ? `待上传 ${pendingCount} 条`
+                                : '全部已上云'}
                 </span>
               </div>
+
+              {conflictCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenConflictModal}
+                  className="w-full rounded-xl bg-[#FFF8EB] border border-[#F0D6A8] px-3 py-2 text-xs font-semibold text-[#8A5A12] flex items-center justify-between"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="text-[#B7791F]" />
+                    <span>发现 {conflictCount} 条多端同步冲突，请确认保留版本</span>
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              )}
 
               {cloudSession ? (
                 <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 flex items-center justify-between gap-2">
@@ -765,41 +797,72 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                 </button>
               </div>
 
-              {/* Export & Import */}
-              <div className="grid grid-cols-2 gap-2.5">
+              {/* v3.4 Privacy, Recycle Bin & Offline ZIP Backup Hub */}
+              <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={handleExport}
-                  className="rounded-xl bg-[#FDF0E9] border border-[#F4C8B3] py-2.5 px-3 text-xs font-bold text-[#C65B32] inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  onClick={onOpenPrivacyModal}
+                  className="w-full rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-3 flex items-center justify-between text-left active:scale-[0.99] transition-transform"
                 >
-                  <Download size={14} />
-                  导出 JSON 备份
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Globe size={16} className="text-[#C65B32] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#3B2F2A]">隐私与已发布管理</div>
+                      <div className="text-[11px] text-[#8C7C72] truncate">
+                        {publishedCount > 0
+                          ? `当前已对外公开 ${publishedCount} 条评价，随时可撤回`
+                          : '目前全部手账均仅自己可见'}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} className="text-[#A8988C] shrink-0" />
                 </button>
+
                 <button
                   type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="rounded-xl bg-[#FAF6F0] border border-[#EAE0D2] py-2.5 px-3 text-xs font-bold text-[#6B5B53] inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  onClick={onOpenTrashModal}
+                  className="w-full rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-3 flex items-center justify-between text-left active:scale-[0.99] transition-transform"
                 >
-                  <Upload size={14} />
-                  恢复备份文件
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Trash2 size={16} className="text-[#B45664] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#3B2F2A]">
+                        回收站（30 天可找回）
+                      </div>
+                      <div className="text-[11px] text-[#8C7C72] truncate">
+                        {trashCount > 0
+                          ? `内有 ${trashCount} 条已删除记录等待恢复或清理`
+                          : '回收站空空如也，手滑删除可在这里恢复'}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} className="text-[#A8988C] shrink-0" />
                 </button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportFile}
-                  className="hidden"
-                />
+
+                <button
+                  type="button"
+                  onClick={onOpenBackupModal}
+                  className="w-full rounded-2xl bg-[#FDF0E9] border border-[#F4C8B3] px-3.5 py-3 flex items-center justify-between text-left active:scale-[0.99] transition-transform"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Archive size={16} className="text-[#C65B32] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#C65B32]">
+                        离线备份与安全恢复（ZIP 含照片 / JSON）
+                      </div>
+                      <div className="text-[11px] text-[#8C7C72] truncate">
+                        {settings.lastBackupAt
+                          ? `上次备份：${new Date(settings.lastBackupAt).toLocaleDateString('zh-CN')}`
+                          : '支持完整打包照片 + 差异预演恢复'}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} className="text-[#C65B32] shrink-0" />
+                </button>
               </div>
 
-              {settings.lastBackupAt && (
-                <p className="text-[11px] text-[#8C7C72]">
-                  上次导出备份：{new Date(settings.lastBackupAt).toLocaleString('zh-CN')}
-                </p>
-              )}
-
               <p className="text-[11px] leading-relaxed text-[#8C7C72] pt-1 border-t border-dashed border-[#DFD2C0]">
-                采用本地优先（IndexedDB）+ 可选 Cloudflare 云端双向同步架构：断网照常记录，登录账号即可跨设备找回，同时随时支持本地 JSON 导出留档。
+                v3.4 可靠与安心架构：多账号空间隔离 + 默认私密手账 + 30 天回收站 + 离线完整 ZIP 归档。
               </p>
             </section>
           </div>

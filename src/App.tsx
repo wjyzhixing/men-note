@@ -5,30 +5,47 @@ import {
   type CloudSession,
   type NearbyPlace,
   type NoodleEntry,
+  type PublicContribution,
   type ResolvedLocation,
+  type SyncConflictItem,
   type SyncStatus,
   type WishItem,
 } from './types/noodle';
 import {
-  clearAllLocalUserData,
+  clearSpaceData,
+  countPendingRevokes,
   countPendingSyncItems,
   DEFAULT_SETTINGS,
-  deleteEntry,
-  deleteWish,
+  getActiveSpaceId,
   getAllEntries,
   getAllWishes,
+  getGuestMergeCandidates,
+  getGuestSpaceId,
   getMetaFlag,
   getSettings,
+  getSpaceConflicts,
+  getSpaceContributions,
+  getTrashedEntries,
+  getTrashedWishes,
+  getUserSpaceId,
   loadCloudSession,
+  onSpaceChange,
+  purgeExpiredLocalTrash,
   requestPersistentStorage,
+  restoreEntry,
+  restoreWish,
   saveCloudSession,
   saveEntry,
   saveWish,
+  setActiveSpaceId,
   setMetaFlag,
+  trashEntry,
+  trashWish,
   updateSettings,
 } from './db/database';
 import { createSeedEntries, createSeedWishes } from './db/seedData';
-import { runCloudSync } from './services/sync';
+import { abortActiveSync, runCloudSync } from './services/sync';
+import { revokeAllAuthMediaUrls, setAuthMediaContext } from './utils/authMedia';
 import { shouldShowIosInstallPrompt } from './utils/ios';
 import { loadCachedNearbyState } from './utils/location';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
@@ -61,6 +78,24 @@ const NearbyPage = lazy(() =>
 const PavilionPage = lazy(() =>
   import('./pages/PavilionPage').then((m) => ({ default: m.PavilionPage }))
 );
+const PublishReviewSheet = lazy(() =>
+  import('./components/PublishReviewSheet').then((m) => ({ default: m.PublishReviewSheet }))
+);
+const PrivacyReviewsModal = lazy(() =>
+  import('./components/PrivacyReviewsModal').then((m) => ({ default: m.PrivacyReviewsModal }))
+);
+const TrashModal = lazy(() =>
+  import('./components/TrashModal').then((m) => ({ default: m.TrashModal }))
+);
+const BackupModal = lazy(() =>
+  import('./components/BackupModal').then((m) => ({ default: m.BackupModal }))
+);
+const SyncConflictModal = lazy(() =>
+  import('./components/SyncConflictModal').then((m) => ({ default: m.SyncConflictModal }))
+);
+const GuestMergeModal = lazy(() =>
+  import('./components/GuestMergeModal').then((m) => ({ default: m.GuestMergeModal }))
+);
 
 function createWishId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -69,10 +104,19 @@ function createWishId(): string {
   return `wish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+interface ToastState {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('journal');
   const [entries, setEntries] = useState<NoodleEntry[]>([]);
   const [wishes, setWishes] = useState<WishItem[]>([]);
+  const [contributions, setContributions] = useState<PublicContribution[]>([]);
+  const [conflicts, setConflicts] = useState<SyncConflictItem[]>([]);
+  const [trashCount, setTrashCount] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [ready, setReady] = useState(false);
 
@@ -80,51 +124,120 @@ export const App: React.FC = () => {
   const [cloudSession, setCloudSession] = useState<CloudSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local-only');
   const [pendingCount, setPendingCount] = useState(0);
+  const [pendingRevokeCount, setPendingRevokeCount] = useState(0);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
 
-  // Overlays
+  // Overlays & v3.4 Modals
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<NoodleEntry | null>(null);
   const [formPrefill, setFormPrefill] = useState<EntryFormPrefill | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<NoodleEntry | null>(null);
   const [posterEntry, setPosterEntry] = useState<NoodleEntry | null>(null);
+  const [publishEntry, setPublishEntry] = useState<NoodleEntry | null>(null);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [conflictModalOpen, setConflictModalOpen] = useState(false);
+  const [guestMergeState, setGuestMergeState] = useState<{
+    targetSpaceId: string;
+    accountLabel: string;
+    entries: NoodleEntry[];
+    wishes: WishItem[];
+    hasDraft: boolean;
+  } | null>(null);
+
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [aiInitialLocation, setAiInitialLocation] = useState<ResolvedLocation | null>(null);
   const [aiDetailPlace, setAiDetailPlace] = useState<NearbyPlace | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const syncTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, opts?: { actionLabel?: string; onAction?: () => void }) => {
+      setToast({ message: msg, actionLabel: opts?.actionLabel, onAction: opts?.onAction });
+    },
+    []
+  );
 
   useEffect(() => {
-    if (!toastMsg) return;
-    const timer = window.setTimeout(() => setToastMsg(null), 4200);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), toast.actionLabel ? 6000 : 4200);
     return () => window.clearTimeout(timer);
-  }, [toastMsg]);
+  }, [toast]);
 
-  const reloadData = useCallback(async () => {
-    const [loadedEntries, loadedWishes, loadedSettings, loadedSession, pending] =
-      await Promise.all([
-        getAllEntries(),
-        getAllWishes(),
+  const computeHonestSyncStatus = useCallback(
+    (
+      session: CloudSession | null,
+      pending: number,
+      pendingRevokes: number,
+      conflictLen: number,
+      errorStr: string | null
+    ): SyncStatus => {
+      if (!session) return 'local-only';
+      if (session.sessionLocked || !session.token) return 'auth-expired';
+      if (conflictLen > 0) return 'conflict';
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline';
+      if (errorStr) return 'error';
+      if (pending > 0 || pendingRevokes > 0) return 'pending';
+      return 'synced';
+    },
+    []
+  );
+
+  const reloadData = useCallback(
+    async (errorOverride?: string | null) => {
+      const spaceId = getActiveSpaceId();
+      const [
+        loadedEntries,
+        loadedWishes,
+        loadedContribs,
+        loadedConflicts,
+        trashedE,
+        trashedW,
+        loadedSettings,
+        loadedSession,
+        pending,
+        pendingRevokes,
+      ] = await Promise.all([
+        getAllEntries(spaceId),
+        getAllWishes(spaceId),
+        getSpaceContributions(spaceId),
+        getSpaceConflicts(spaceId),
+        getTrashedEntries(spaceId),
+        getTrashedWishes(spaceId),
         getSettings(),
         loadCloudSession(),
-        countPendingSyncItems(),
+        countPendingSyncItems(spaceId),
+        countPendingRevokes(spaceId),
       ]);
-    setEntries(loadedEntries);
-    setWishes(loadedWishes);
-    setSettings(loadedSettings);
-    setCloudSession(loadedSession);
-    setPendingCount(pending);
-    if (!loadedSession) {
-      setSyncStatus('local-only');
-    }
-    return { loadedEntries, loadedSession };
-  }, []);
+
+      setEntries(loadedEntries);
+      setWishes(loadedWishes);
+      setContributions(loadedContribs);
+      setConflicts(loadedConflicts);
+      setTrashCount(trashedE.length + trashedW.length);
+      setSettings(loadedSettings);
+      setCloudSession(loadedSession);
+      setPendingCount(pending);
+      setPendingRevokeCount(pendingRevokes);
+
+      const errToUse = errorOverride !== undefined ? errorOverride : lastSyncError;
+      setSyncStatus(
+        computeHonestSyncStatus(
+          loadedSession,
+          pending,
+          pendingRevokes,
+          loadedConflicts.length,
+          errToUse
+        )
+      );
+
+      return { loadedEntries, loadedSession };
+    },
+    [computeHonestSyncStatus, lastSyncError]
+  );
 
   const triggerSync = useCallback(
     async (opts?: { forceFull?: boolean; silent?: boolean }) => {
@@ -133,7 +246,10 @@ export const App: React.FC = () => {
         setSyncStatus('local-only');
         return;
       }
-
+      if (currentSession.sessionLocked || !currentSession.token) {
+        setSyncStatus('auth-expired');
+        return;
+      }
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setSyncStatus('offline');
         return;
@@ -143,27 +259,38 @@ export const App: React.FC = () => {
       setLastSyncError(null);
       const result = await runCloudSync({ forceFull: opts?.forceFull });
 
-      const { loadedEntries } = await reloadData();
+      if (result.outcome === 'stale-aborted') {
+        return;
+      }
 
-      // Keep currently opened detail entry fresh after sync
+      const nextError =
+        result.outcome === 'error' || result.outcome === 'auth-expired'
+          ? result.errorMessage ?? '同步未完成'
+          : null;
+      setLastSyncError(nextError);
+
+      const { loadedEntries } = await reloadData(nextError);
+
       setSelectedEntry((prev) =>
         prev ? loadedEntries.find((e) => e.id === prev.id) ?? null : null
       );
 
       if (result.outcome === 'synced') {
-        setSyncStatus('synced');
         if (!opts?.silent) {
-          showToast('云端手账已双向同步完成 ✨');
+          showToast('云端手账已双向同步完成');
         }
-      } else if (result.outcome === 'offline') {
-        setSyncStatus('offline');
+      } else if (result.outcome === 'conflict') {
+        showToast(`发现 ${result.conflictCount ?? 1} 条多端编辑冲突，请手动确认保留方式`, {
+          actionLabel: '去处理',
+          onAction: () => {
+            setToast(null);
+            setConflictModalOpen(true);
+          },
+        });
       } else if (result.outcome === 'auth-expired') {
-        setSyncStatus('local-only');
-        setLastSyncError(result.errorMessage ?? '登录已失效');
-        showToast('云端登录已失效，请重新登录');
+        setAuthMediaContext(getActiveSpaceId(), null);
+        showToast('登录状态已过期，本机手账已锁定保留，请重新登录');
       } else if (result.outcome === 'error') {
-        setSyncStatus('error');
-        setLastSyncError(result.errorMessage ?? '同步失败');
         if (!opts?.silent) {
           showToast(result.errorMessage ?? '云端暂时连不上，记录已安全存在本机');
         }
@@ -181,29 +308,46 @@ export const App: React.FC = () => {
     }, 450);
   }, [triggerSync]);
 
-  // Initial load & startup sync
+  // Initial load, space binding & startup sync
   useEffect(() => {
     let mounted = true;
     (async () => {
       requestPersistentStorage().catch(() => undefined);
-      const alreadyInitialized = await getMetaFlag('initialized');
-      const existing = await getAllEntries();
       const existingSession = await loadCloudSession();
+      const targetSpace = existingSession?.user?.id
+        ? getUserSpaceId(existingSession.user.id)
+        : getGuestSpaceId();
 
-      if (!alreadyInitialized && existing.length === 0 && !existingSession) {
-        const seedEntries = createSeedEntries();
-        const seedWishes = createSeedWishes();
-        await Promise.all([
-          ...seedEntries.map((e) => saveEntry(e, false)),
-          ...seedWishes.map((w) => saveWish(w, false)),
-          setMetaFlag('initialized', true),
-        ]);
+      setActiveSpaceId(targetSpace, 'init', false);
+      setAuthMediaContext(
+        targetSpace,
+        existingSession && !existingSession.sessionLocked ? existingSession.token : null
+      );
+
+      await purgeExpiredLocalTrash(targetSpace);
+
+      // Seed cute samples ONLY for fresh guest space
+      if (!existingSession) {
+        const guestInitKey = `initialized::${targetSpace}`;
+        const legacyInit = await getMetaFlag('initialized');
+        const guestInit = await getMetaFlag(guestInitKey);
+        const existing = await getAllEntries(targetSpace);
+        if (!legacyInit && !guestInit && existing.length === 0) {
+          const seedEntries = createSeedEntries();
+          const seedWishes = createSeedWishes();
+          await Promise.all([
+            ...seedEntries.map((e) => saveEntry(e, { markDirty: false, spaceId: targetSpace })),
+            ...seedWishes.map((w) => saveWish(w, { markDirty: false, spaceId: targetSpace })),
+            setMetaFlag('initialized', true),
+            setMetaFlag(guestInitKey, true),
+          ]);
+        }
       }
 
       if (mounted) {
-        const { loadedSession } = await reloadData();
+        const { loadedSession } = await reloadData(null);
         setReady(true);
-        if (loadedSession) {
+        if (loadedSession && !loadedSession.sessionLocked && loadedSession.token) {
           triggerSync({ silent: true }).catch(() => undefined);
         }
       }
@@ -214,16 +358,40 @@ export const App: React.FC = () => {
     };
   }, [reloadData, triggerSync]);
 
+  // R2: Cross-tab space switch listener via BroadcastChannel
+  useEffect(() => {
+    return onSpaceChange(async ({ spaceId }) => {
+      abortActiveSync();
+      revokeAllAuthMediaUrls();
+      const session = await loadCloudSession();
+      setAuthMediaContext(
+        spaceId,
+        session && !session.sessionLocked && getUserSpaceId(session.user.id) === spaceId
+          ? session.token
+          : null
+      );
+      setSelectedEntry(null);
+      setFormOpen(false);
+      setPublishEntry(null);
+      await reloadData(null);
+    });
+  }, [reloadData]);
+
   // Auto-sync on network recovery or returning to PWA foreground
   useEffect(() => {
     const handleOnline = () => {
       triggerSync({ silent: true }).catch(() => undefined);
     };
     const handleOffline = () => {
-      if (cloudSession) setSyncStatus('offline');
+      if (cloudSession && !cloudSession.sessionLocked) setSyncStatus('offline');
     };
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && cloudSession) {
+      if (
+        document.visibilityState === 'visible' &&
+        cloudSession &&
+        !cloudSession.sessionLocked &&
+        cloudSession.token
+      ) {
         triggerSync({ silent: true }).catch(() => undefined);
       }
     };
@@ -247,7 +415,7 @@ export const App: React.FC = () => {
 
   const handleSaveEntry = async (entry: NoodleEntry, fromWishId?: string) => {
     const isCreate = !editingEntry;
-    await saveEntry(entry, true);
+    const saved = await saveEntry(entry, { markDirty: true });
 
     if (fromWishId) {
       const targetWish = wishes.find((w) => w.id === fromWishId);
@@ -256,18 +424,18 @@ export const App: React.FC = () => {
           {
             ...targetWish,
             visited: true,
-            linkedEntryId: entry.id,
+            linkedEntryId: saved.id,
             updatedAt: Date.now(),
           },
-          true
+          { markDirty: true }
         );
       }
     }
 
     await reloadData();
 
-    if (selectedEntry && selectedEntry.id === entry.id) {
-      setSelectedEntry(entry);
+    if (selectedEntry && selectedEntry.id === saved.id) {
+      setSelectedEntry(saved);
     }
 
     if (isCreate && settings.enableEasterEgg) {
@@ -275,19 +443,35 @@ export const App: React.FC = () => {
         EASTER_EGG_MESSAGES[Math.floor(Math.random() * EASTER_EGG_MESSAGES.length)];
       showToast(msg);
     } else if (!isCreate) {
-      showToast('手账修改已保存');
+      showToast('私人手账修改已保存');
     }
 
-    if (cloudSession) {
+    if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
 
+  // R5: Soft trash + Undo Toast
   const handleDeleteEntry = async (id: string) => {
-    await deleteEntry(id, Boolean(cloudSession));
+    const res = await trashEntry(id);
     await reloadData();
-    showToast('已删除这碗面的手账记录');
-    if (cloudSession) {
+    if (res.entry?.isSample) {
+      showToast('已移除示例手账');
+      return;
+    }
+    showToast('已移到回收站（保留 30 天）', {
+      actionLabel: '撤销',
+      onAction: async () => {
+        setToast(null);
+        await restoreEntry(id);
+        await reloadData();
+        showToast('已恢复到手账（仅自己可见）');
+        if (cloudSession && !cloudSession.sessionLocked) {
+          scheduleBackgroundSync();
+        }
+      },
+    });
+    if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
@@ -296,8 +480,8 @@ export const App: React.FC = () => {
     const sampleEntries = entries.filter((e) => e.isSample);
     const sampleWishes = wishes.filter((w) => w.isSample);
     await Promise.all([
-      ...sampleEntries.map((e) => deleteEntry(e.id, false)),
-      ...sampleWishes.map((w) => deleteWish(w.id, false)),
+      ...sampleEntries.map((e) => trashEntry(e.id)),
+      ...sampleWishes.map((w) => trashWish(w.id)),
     ]);
     await reloadData();
     showToast('已清空示例手账，开始记录属于你的第一碗面吧！');
@@ -305,9 +489,18 @@ export const App: React.FC = () => {
 
   const handleLoadSamples = async () => {
     const seedEntries = createSeedEntries();
-    await Promise.all(seedEntries.map((e) => saveEntry(e, false)));
+    await Promise.all(seedEntries.map((e) => saveEntry(e, { markDirty: false })));
     await reloadData();
-    showToast('已放入 3 篇《花束》风示例手账');
+    showToast('已放入 3 篇示例手账（仅用于翻看，不计入任何统计）');
+  };
+
+  const handleUseSampleAsTemplate = (sample: NoodleEntry) => {
+    setEditingEntry(null);
+    setFormPrefill({
+      noodleName: sample.noodleName,
+      category: sample.category,
+    });
+    setFormOpen(true);
   };
 
   const handleAddWish = async (
@@ -322,10 +515,10 @@ export const App: React.FC = () => {
         createdAt: now,
         updatedAt: now,
       },
-      true
+      { markDirty: true }
     );
     await reloadData();
-    if (cloudSession) {
+    if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
@@ -337,18 +530,32 @@ export const App: React.FC = () => {
         visited: !item.visited,
         updatedAt: Date.now(),
       },
-      true
+      { markDirty: true }
     );
     await reloadData();
-    if (cloudSession) {
+    if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
 
   const handleDeleteWish = async (id: string) => {
-    await deleteWish(id, Boolean(cloudSession));
+    const res = await trashWish(id);
     await reloadData();
-    if (cloudSession) {
+    if (!res.wish?.isSample) {
+      showToast('想吃记录已移到回收站', {
+        actionLabel: '撤销',
+        onAction: async () => {
+          setToast(null);
+          await restoreWish(id);
+          await reloadData();
+          showToast('已恢复到想吃清单');
+          if (cloudSession && !cloudSession.sessionLocked) {
+            scheduleBackgroundSync();
+          }
+        },
+      });
+    }
+    if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
@@ -398,11 +605,11 @@ export const App: React.FC = () => {
         createdAt: now,
         updatedAt: now,
       },
-      true
+      { markDirty: true }
     );
     await reloadData();
     showToast(`已把「${place.title}」收进想吃清单！`);
-    if (cloudSession) {
+    if (cloudSession && !cloudSession.sessionLocked) {
       scheduleBackgroundSync();
     }
   };
@@ -412,53 +619,89 @@ export const App: React.FC = () => {
     setSettings(next);
   };
 
-  const handleImportBackup = async (data: { entries: NoodleEntry[]; wishes: WishItem[] }) => {
-    const now = Date.now();
-    await Promise.all([
-      ...data.entries.map((e) =>
-        saveEntry({ ...e, updatedAt: e.updatedAt || now, isSample: false }, true)
-      ),
-      ...data.wishes.map((w) =>
-        saveWish({ ...w, updatedAt: w.updatedAt || w.createdAt || now, isSample: false }, true)
-      ),
-    ]);
-    await reloadData();
-    if (cloudSession) {
-      scheduleBackgroundSync();
-    }
-  };
-
+  // R2: Strict space isolation on login + optional idempotent guest merge wizard
   const handleAuthSuccess = async (nextSession: CloudSession, isNewUser: boolean) => {
+    abortActiveSync();
+    revokeAllAuthMediaUrls();
+
+    const targetSpace = getUserSpaceId(nextSession.user.id);
+    setActiveSpaceId(targetSpace, 'login', true);
+    setAuthMediaContext(targetSpace, nextSession.token);
     await saveCloudSession(nextSession);
     setCloudSession(nextSession);
+    setSelectedEntry(null);
+
     await triggerSync({ forceFull: true, silent: true });
-    showToast(
-      isNewUser
-        ? `欢迎 ${nextSession.user.nickname}！你的吃面手账已开启云端同步`
-        : `欢迎回来 ${nextSession.user.nickname}，云端手账已同步到这台设备`
-    );
+
+    // Check if there are real guest items waiting for user's merge decision (AC05)
+    const guestCandidates = await getGuestMergeCandidates(targetSpace);
+    if (
+      guestCandidates.entries.length > 0 ||
+      guestCandidates.wishes.length > 0 ||
+      guestCandidates.hasDraft
+    ) {
+      setCloudModalOpen(false);
+      setGuestMergeState({
+        targetSpaceId: targetSpace,
+        accountLabel: nextSession.user.nickname || nextSession.user.username,
+        entries: guestCandidates.entries,
+        wishes: guestCandidates.wishes,
+        hasDraft: guestCandidates.hasDraft,
+      });
+    } else {
+      showToast(
+        isNewUser
+          ? `欢迎 ${nextSession.user.nickname}！你的专属云端手账空间已就绪`
+          : `欢迎回来 ${nextSession.user.nickname}，云端手账已安全同步`
+      );
+    }
   };
 
+  // R2: Strict space isolation on logout (retain-locked vs wipe-confirmed)
   const handleLogout = async (clearLocalData: boolean) => {
+    abortActiveSync();
+    revokeAllAuthMediaUrls();
+
+    const prevSpace = getActiveSpaceId();
     await saveCloudSession(null);
-    if (clearLocalData) {
-      await clearAllLocalUserData();
+    if (clearLocalData && prevSpace.includes('::user:')) {
+      await clearSpaceData(prevSpace);
     }
+
+    const guestSpace = getGuestSpaceId();
+    setActiveSpaceId(guestSpace, 'logout', true);
+    setAuthMediaContext(guestSpace, null);
     setCloudSession(null);
-    setSyncStatus('local-only');
+    setSelectedEntry(null);
+    setPublishEntry(null);
     setLastSyncError(null);
-    await reloadData();
-    showToast(clearLocalData ? '已退出登录并清空本机副本' : '已退出云端账号，本机手账已保留');
+    await reloadData(null);
+
+    showToast(
+      clearLocalData
+        ? '已退出登录并清空该账号在本机的缓存'
+        : '已退出并锁定本机副本，现已切回游客空间'
+    );
   };
 
   const showInstallGuide =
     ready && shouldShowIosInstallPrompt() && !settings.dismissedIosInstall;
 
+  const activeContributionFor = (entryId?: string): PublicContribution | null => {
+    if (!entryId) return null;
+    return contributions.find((c) => c.entryId === entryId && !c.revokedAt) ?? null;
+  };
+
   return (
     <div className="app-shell">
       <div className="paper-grain" aria-hidden="true" />
 
-      <EasterEggToast message={toastMsg} onClose={() => setToastMsg(null)} />
+      <EasterEggToast
+        message={toast?.message ?? null}
+        actionLabel={toast?.actionLabel}
+        onAction={toast?.onAction}
+        onClose={() => setToast(null)}
+      />
 
       {showInstallGuide && (
         <IosInstallBanner
@@ -475,14 +718,18 @@ export const App: React.FC = () => {
           entries={entries}
           cloudSession={cloudSession}
           syncStatus={syncStatus}
+          pendingCount={pendingCount}
+          conflictCount={conflicts.length}
           onSelectEntry={(entry) => setSelectedEntry(entry)}
           onOpenNewEntry={handleOpenNewEntry}
-          onOpenCloudModal={() => setCloudModalOpen(true)}
-          onOpenAiAssistant={() => {
-            setAiSheetOpen(true);
+          onOpenCloudModal={() => {
+            if (conflicts.length > 0) setConflictModalOpen(true);
+            else setCloudModalOpen(true);
           }}
+          onOpenAiAssistant={() => setAiSheetOpen(true)}
           onClearSamples={handleClearSamples}
           onLoadSamples={handleLoadSamples}
+          onUseSampleTemplate={handleUseSampleAsTemplate}
         />
       ) : activeTab === 'nearby' ? (
         <Suspense
@@ -493,7 +740,7 @@ export const App: React.FC = () => {
           }
         >
           <NearbyPage
-            token={cloudSession?.token}
+            token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
             localEntries={entries}
             wishes={wishes}
             onRatePlace={handleRateNearbyPlace}
@@ -503,7 +750,7 @@ export const App: React.FC = () => {
               if (loc) setAiInitialLocation(loc);
               setAiSheetOpen(true);
             }}
-            onShowToast={showToast}
+            onShowToast={(m) => showToast(m)}
           />
         </Suspense>
       ) : (
@@ -522,16 +769,22 @@ export const App: React.FC = () => {
             cloudSession={cloudSession}
             syncStatus={syncStatus}
             pendingCount={pendingCount}
+            conflictCount={conflicts.length}
+            trashCount={trashCount}
+            publishedCount={contributions.filter((c) => !c.revokedAt && !c.pendingRevoke).length}
             onSelectEntry={(entry) => setSelectedEntry(entry)}
             onAddWish={handleAddWish}
             onToggleWish={handleToggleWish}
             onDeleteWish={handleDeleteWish}
             onConvertWishToEntry={handleConvertWishToEntry}
             onUpdateSettings={handleUpdateSettings}
-            onImportBackup={handleImportBackup}
             onOpenCloudModal={() => setCloudModalOpen(true)}
+            onOpenPrivacyModal={() => setPrivacyModalOpen(true)}
+            onOpenTrashModal={() => setTrashModalOpen(true)}
+            onOpenBackupModal={() => setBackupModalOpen(true)}
+            onOpenConflictModal={() => setConflictModalOpen(true)}
             onManualSync={() => triggerSync({ forceFull: true })}
-            onShowToast={showToast}
+            onShowToast={(m) => showToast(m)}
           />
         </Suspense>
       )}
@@ -547,6 +800,11 @@ export const App: React.FC = () => {
           <EntryFormSheet
             open={formOpen}
             editingEntry={editingEntry}
+            isPublished={Boolean(
+              editingEntry &&
+                activeContributionFor(editingEntry.id) &&
+                !activeContributionFor(editingEntry.id)?.pendingRevoke
+            )}
             prefill={formPrefill}
             onClose={() => setFormOpen(false)}
             onSave={handleSaveEntry}
@@ -556,6 +814,7 @@ export const App: React.FC = () => {
         {selectedEntry && (
           <EntryDetailView
             entry={selectedEntry}
+            contribution={activeContributionFor(selectedEntry.id)}
             onClose={() => setSelectedEntry(null)}
             onEdit={(entry) => {
               setEditingEntry(entry);
@@ -564,6 +823,106 @@ export const App: React.FC = () => {
             }}
             onDelete={handleDeleteEntry}
             onOpenPoster={(entry) => setPosterEntry(entry)}
+            onOpenPublish={(entry) => setPublishEntry(entry)}
+            onUseAsTemplate={handleUseSampleAsTemplate}
+          />
+        )}
+
+        {publishEntry && (
+          <PublishReviewSheet
+            entry={publishEntry}
+            existingContribution={activeContributionFor(publishEntry.id)}
+            cloudSession={cloudSession}
+            onClose={() => setPublishEntry(null)}
+            onOpenCloudAuth={() => setCloudModalOpen(true)}
+            onSyncNeeded={() => triggerSync({ silent: true })}
+            onPublished={async () => {
+              await reloadData();
+              showToast('已公开发布给附近面友参考');
+            }}
+            onRevoked={async (_entryId, offlineQueued) => {
+              await reloadData();
+              showToast(
+                offlineQueued
+                  ? '已加入撤回队列，联网后将优先从云端撤回'
+                  : '已撤回公开发布，私人手账完整保留'
+              );
+            }}
+          />
+        )}
+
+        {privacyModalOpen && (
+          <PrivacyReviewsModal
+            cloudSession={cloudSession}
+            onClose={() => setPrivacyModalOpen(false)}
+            onOpenCloudAuth={() => setCloudModalOpen(true)}
+            onSelectEntry={(id) => {
+              const found = entries.find((e) => e.id === id);
+              if (found) setSelectedEntry(found);
+            }}
+            onChanged={() => {
+              reloadData().catch(() => undefined);
+            }}
+          />
+        )}
+
+        {trashModalOpen && (
+          <TrashModal
+            onClose={() => setTrashModalOpen(false)}
+            onChanged={async (msg) => {
+              await reloadData();
+              if (msg) showToast(msg);
+              if (cloudSession && !cloudSession.sessionLocked) {
+                scheduleBackgroundSync();
+              }
+            }}
+          />
+        )}
+
+        {backupModalOpen && (
+          <BackupModal
+            cloudSession={cloudSession}
+            lastBackupAt={settings.lastBackupAt}
+            onClose={() => setBackupModalOpen(false)}
+            onImported={async (msg, shouldSync) => {
+              await reloadData();
+              showToast(msg);
+              if (shouldSync) scheduleBackgroundSync();
+            }}
+            onBackupDone={(ts) => {
+              setSettings((prev) => ({ ...prev, lastBackupAt: ts }));
+            }}
+          />
+        )}
+
+        {conflictModalOpen && (
+          <SyncConflictModal
+            conflicts={conflicts}
+            onClose={() => setConflictModalOpen(false)}
+            onResolved={async () => {
+              await reloadData();
+              if (cloudSession && !cloudSession.sessionLocked) {
+                scheduleBackgroundSync();
+              }
+            }}
+          />
+        )}
+
+        {guestMergeState && (
+          <GuestMergeModal
+            targetSpaceId={guestMergeState.targetSpaceId}
+            accountLabel={guestMergeState.accountLabel}
+            guestEntries={guestMergeState.entries}
+            guestWishes={guestMergeState.wishes}
+            hasGuestDraft={guestMergeState.hasDraft}
+            onClose={() => setGuestMergeState(null)}
+            onMerged={async ({ mergedEntries, mergedWishes }) => {
+              await reloadData();
+              showToast(
+                `已合并 ${mergedEntries} 碗游客记录与 ${mergedWishes} 条想吃到当前账号，正在上云…`
+              );
+              scheduleBackgroundSync();
+            }}
           />
         )}
 
@@ -580,10 +939,13 @@ export const App: React.FC = () => {
             session={cloudSession}
             syncStatus={syncStatus}
             pendingCount={pendingCount}
+            pendingRevokeCount={pendingRevokeCount}
+            conflictCount={conflicts.length}
             lastError={lastSyncError}
             onClose={() => setCloudModalOpen(false)}
             onAuthSuccess={handleAuthSuccess}
             onManualSync={() => triggerSync({ forceFull: true })}
+            onOpenConflicts={() => setConflictModalOpen(true)}
             onLogout={handleLogout}
           />
         )}
@@ -591,7 +953,7 @@ export const App: React.FC = () => {
         {aiSheetOpen && (
           <AiNoodleSheet
             open={aiSheetOpen}
-            token={cloudSession?.token}
+            token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
             initialLocation={aiInitialLocation}
             entries={entries}
             wishes={wishes}
@@ -599,7 +961,7 @@ export const App: React.FC = () => {
             onSelectPlace={(place) => setAiDetailPlace(place)}
             onRatePlace={handleRateNearbyPlace}
             onAddWishFromPlace={handleAddWishFromPlace}
-            onShowToast={showToast}
+            onShowToast={(m) => showToast(m)}
           />
         )}
 
@@ -611,7 +973,7 @@ export const App: React.FC = () => {
               loadCachedNearbyState<NearbyPlace, ResolvedLocation>()?.location ??
               null
             }
-            token={cloudSession?.token}
+            token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
             localEntries={entries}
             wishes={wishes}
             onClose={() => setAiDetailPlace(null)}
@@ -626,7 +988,7 @@ export const App: React.FC = () => {
               setAiSheetOpen(false);
               setSelectedEntry(entry);
             }}
-            onShowToast={showToast}
+            onShowToast={(m) => showToast(m)}
           />
         )}
       </Suspense>

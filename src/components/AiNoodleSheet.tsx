@@ -1,21 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookmarkCheck,
   BookmarkPlus,
   Check,
+  CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   LocateFixed,
   MapPin,
   RefreshCw,
   Send,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Utensils,
   X,
 } from 'lucide-react';
 import type {
+  AiConstraint,
+  AiRelaxSuggestion,
   NearbyPlace,
   NoodleEntry,
   ResolvedLocation,
@@ -30,6 +37,7 @@ import {
   streamAiNoodleRecommend,
   toAiLocation,
   type AiOpenStatus,
+  type AiRecommendationPick,
   type AiRecommendResult,
   type AiSearchPlan,
   type AiStageEvent,
@@ -70,6 +78,46 @@ const STAGE_ORDER: Array<{ key: AiStageEvent['step']; short: string }> = [
   { key: 'ranking', short: '精选好馆' },
 ];
 
+const QUICK_CONSTRAINTS: AiConstraint[] = [
+  {
+    id: 'c-no-spicy',
+    kind: 'no_spicy',
+    label: '不吃辣',
+    hard: true,
+    source: 'user_edit',
+  },
+  {
+    id: 'c-open-at',
+    kind: 'open_at',
+    label: '现在营业',
+    hard: true,
+    source: 'user_edit',
+  },
+  {
+    id: 'c-max-price',
+    kind: 'max_price',
+    value: 35,
+    label: '人均 ≤ ¥35',
+    hard: true,
+    source: 'user_edit',
+  },
+  {
+    id: 'c-max-walk',
+    kind: 'max_walk_min',
+    value: 12,
+    label: '步行 ≤ 12 分钟',
+    hard: true,
+    source: 'user_edit',
+  },
+  {
+    id: 'c-prefer-solo',
+    kind: 'prefer_solo',
+    label: '适合一人食',
+    hard: false,
+    source: 'user_edit',
+  },
+];
+
 function renderOpenStatusPill(status: AiOpenStatus) {
   if (status === 'open') {
     return (
@@ -82,6 +130,13 @@ function renderOpenStatusPill(status: AiOpenStatus) {
     return (
       <span className="rounded-full bg-[#FFF7E0] border border-[#F0D68A] px-2 py-0.5 text-[10px] font-semibold text-[#9E6E16]">
         即将打烊
+      </span>
+    );
+  }
+  if (status === 'midday_break') {
+    return (
+      <span className="rounded-full bg-[#FFF7E0] border border-[#F0D68A] px-2 py-0.5 text-[10px] font-semibold text-[#9E6E16]">
+        午休中
       </span>
     );
   }
@@ -125,6 +180,10 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
   const [shownPoiIds, setShownPoiIds] = useState<string[]>(cachedAi?.shownPoiIds ?? []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [addingWishId, setAddingWishId] = useState<string | null>(null);
+  const [activeConstraints, setActiveConstraints] = useState<AiConstraint[]>(
+    cachedAi?.result?.constraints ?? []
+  );
+  const [showPendingGroup, setShowPendingGroup] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
@@ -192,7 +251,11 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
   const runRecommend = useCallback(
     async (
       promptText: string,
-      opts?: { excludeIds?: string[]; isFollowUp?: boolean }
+      opts?: {
+        excludeIds?: string[];
+        isFollowUp?: boolean;
+        constraintsOverride?: AiConstraint[];
+      }
     ) => {
       const clean = promptText.trim();
       if (!clean) {
@@ -224,7 +287,8 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
       setErrorMsg(null);
       setLivePlan(null);
       setResult(null);
-      setCurrentStage({ step: 'planning', label: '正在读懂你的胃口与当下心情…' });
+      setShowPendingGroup(false);
+      setCurrentStage({ step: 'planning', label: '正在解析你的必选条件与当下心情…' });
       setLastSubmittedQuery(clean);
 
       try {
@@ -234,6 +298,10 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
             location: toAiLocation(activeLoc),
             localTime: getLocalHmTime(),
             excludePoiIds: opts?.excludeIds,
+            constraints:
+              opts?.constraintsOverride && opts.constraintsOverride.length > 0
+                ? opts.constraintsOverride
+                : undefined,
             tasteSummary: tastePack.summary,
             previousContext:
               opts?.isFollowUp && result
@@ -250,8 +318,12 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
             onPlan: (plan) => setLivePlan(plan),
             onResult: (finalRes) => {
               setResult(finalRes);
+              setActiveConstraints(finalRes.constraints ?? []);
               setCurrentStage(null);
-              const ids = finalRes.picks.map((p) => p.poiId);
+              const ids = [
+                ...finalRes.picks.map((p) => p.poiId),
+                ...(finalRes.pendingPicks ?? []).map((p) => p.poiId),
+              ];
               setShownPoiIds((prev) => {
                 const nextIds = opts?.excludeIds ? Array.from(new Set([...prev, ...ids])) : ids;
                 saveCachedAiSession({ query: clean, result: finalRes, shownPoiIds: nextIds });
@@ -279,6 +351,62 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
     },
     [location, tastePack.summary, result, lastSubmittedQuery, token]
   );
+
+  // R7: Editable structured constraint helpers (cancels stale request & re-queries cleanly)
+  const applyConstraintEdit = (nextList: AiConstraint[]) => {
+    setActiveConstraints(nextList);
+    const q = (lastSubmittedQuery || queryInput).trim();
+    if (q) {
+      void runRecommend(q, { constraintsOverride: nextList });
+    }
+  };
+
+  const toggleQuickConstraint = (preset: AiConstraint) => {
+    const exists = activeConstraints.some((c) => c.kind === preset.kind);
+    const nextList = exists
+      ? activeConstraints.filter((c) => c.kind !== preset.kind)
+      : [
+          ...activeConstraints.filter(
+            (c) =>
+              c.kind !== preset.kind &&
+              !(preset.kind === 'no_spicy' && c.kind === 'prefer_spicy')
+          ),
+          preset,
+        ];
+    applyConstraintEdit(nextList);
+  };
+
+  const handleRelaxAction = (s: AiRelaxSuggestion) => {
+    if (s.action === 'show_pending') {
+      setShowPendingGroup(true);
+      return;
+    }
+    const baseQuery = (lastSubmittedQuery || queryInput).trim() || '附近面馆';
+    if (s.action === 'raise_budget' && typeof s.value === 'number') {
+      const next = activeConstraints.map((c) =>
+        c.kind === 'max_price'
+          ? { ...c, value: s.value!, label: `人均 ≤ ¥${s.value}`, source: 'user_edit' as const }
+          : c
+      );
+      applyConstraintEdit(next);
+      return;
+    }
+    if (s.action === 'widen_radius' && typeof s.value === 'number') {
+      const next = activeConstraints.filter(
+        (c) => c.kind !== 'max_walk_min' && c.kind !== 'max_distance'
+      );
+      setActiveConstraints(next);
+      void runRecommend(`${baseQuery}（范围可放宽到${Math.round(s.value / 1000)}公里）`, {
+        constraintsOverride: next.length > 0 ? next : undefined,
+      });
+      return;
+    }
+    if (s.action === 'switch_all') {
+      void runRecommend(`${baseQuery}（不限面馆，周边美食也可以）`, {
+        constraintsOverride: activeConstraints.length > 0 ? activeConstraints : undefined,
+      });
+    }
+  };
 
   const handleCopyInvite = async (place: NearbyPlace) => {
     const text = `${place.title}｜${place.address || place.district || ''}`;
@@ -410,7 +538,35 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
+                {/* R7: Quick Constraint Toggles */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                  <span className="shrink-0 inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-[#8C7C72]">
+                    <SlidersHorizontal size={11} />
+                    筛条件:
+                  </span>
+                  {QUICK_CONSTRAINTS.map((preset) => {
+                    const active = activeConstraints.some((c) => c.kind === preset.kind);
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => toggleQuickConstraint(preset)}
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold border transition-colors ${
+                          active
+                            ? preset.hard
+                              ? 'bg-[#3B2F2A] text-[#FFFDF9] border-[#3B2F2A]'
+                              : 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FFFDF9] text-[#7D6D63] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="text-[10.5px] text-[#8C7C72] truncate">
                   {tastePack.realEntryCount > 0 || tastePack.wishCount > 0
                     ? `已参考 ${tastePack.realEntryCount} 篇手账${tastePack.blacklistCount > 0 ? ` · 自动避雷 ${tastePack.blacklistCount} 家` : ''}${tastePack.wishCount > 0 ? ` · ${tastePack.wishCount} 家想吃` : ''}`
@@ -518,250 +674,381 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
             </section>
           )}
 
-          {/* Stage 4 Verified Real Nearby Recommendations */}
-          {result && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between px-1 text-[11px] text-[#8C7C72]">
-                <span>
-                  从附近 {result.candidateCount} 家真店里精选出 {result.picks.length} 家
+          {/* R7: Editable Parsed Constraints Bar */}
+          {activeConstraints.length > 0 && (
+            <section className="rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10.5px] text-[#8C7C72]">
+                <span className="font-semibold text-[#5A4B43]">
+                  当前严格生效条件（点 × 可移除重搜）
                 </span>
-                <span>点卡片看全网点评与导航</span>
+                <span>深色=必选 · 浅绿=优先</span>
               </div>
-
-              {result.picks.length === 0 ? (
-                <div className="paper-card rounded-[20px] p-5 text-center space-y-1.5">
-                  <p className="text-sm font-semibold text-[#6B5B53]">
-                    附近暂未匹配到完全符合条件的营业门店
-                  </p>
-                  <p className="text-xs text-[#8C7C72]">{result.summaryTip}</p>
-                </div>
-              ) : (
-                result.picks.map((pick, idx) => {
-                  const { place } = pick;
-                  const thumb = place.amap?.photos?.[0];
-                  const isCopied = copiedId === place.id;
-                  const inWish =
-                    pick.inWishList ||
-                    wishPoiSet.ids.has(place.id) ||
-                    wishPoiSet.names.has(place.title.trim());
-
-                  return (
-                    <article
-                      key={pick.poiId}
-                      style={{ animationDelay: `${idx * 55}ms` }}
-                      className="animate-fade-up paper-card rounded-[22px] p-3.5 space-y-2.5"
-                    >
-                      {/* Top Badge Row */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-0.5 text-[10.5px] font-bold text-[#C65B32]">
-                            #{idx + 1} {pick.badge}
-                          </span>
-                          {renderOpenStatusPill(pick.openStatus)}
-                          {inWish && (
-                            <span className="rounded-full bg-[#FAEEF0] border border-[#EFCFD4] px-2 py-0.5 text-[10px] font-semibold text-[#B45664]">
-                              想吃清单里
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[11px] font-mono-receipt font-bold text-[#E47D55] shrink-0">
-                          {pick.matchScore}% 契合
-                        </span>
-                      </div>
-
-                      {/* Shop Main Info (clickable -> PlaceDetailSheet) */}
-                      <button
-                        type="button"
-                        onClick={() => onSelectPlace(place)}
-                        className="w-full text-left block active:opacity-85"
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="font-serif-jp text-[16px] font-bold text-[#3B2F2A] leading-snug">
-                                {place.title}
-                              </h3>
-                              <span className="shrink-0 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
-                                {formatDistance(place.distance)}
-                              </span>
-                            </div>
-
-                            <div className="mt-1 flex items-center gap-1 text-[11px] text-[#8C7C72]">
-                              <MapPin size={11} className="text-[#E47D55] shrink-0" />
-                              <span className="truncate">{place.address || place.district}</span>
-                            </div>
-
-                            {/* Ratings Strip */}
-                            <div className="mt-1.5 flex items-center flex-wrap gap-1.5">
-                              {place.amap?.rating && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFF7E0] border border-[#F0D68A] px-2 py-0.5 text-[10.5px] font-bold text-[#9E6E16]">
-                                  <Star size={10} className="fill-[#E2AC44] text-[#E2AC44]" />
-                                  高德 {place.amap.rating.toFixed(1)}
-                                </span>
-                              )}
-                              {place.baidu?.rating && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#F1F6FC] border border-[#C9DDF2] px-2 py-0.5 text-[10.5px] font-bold text-[#2F6396]">
-                                  百度 {place.baidu.rating.toFixed(1)}
-                                  {place.baidu.commentNum ? `(${place.baidu.commentNum}评)` : ''}
-                                </span>
-                              )}
-                              {(place.amap?.cost ?? place.baidu?.cost) && (
-                                <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
-                                  人均 ¥{place.amap?.cost ?? place.baidu?.cost}
-                                </span>
-                              )}
-                              {place.myStats && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[10.5px] font-bold text-[#C65B32]">
-                                  <BowlScoreIcon fill="full" size={11} />
-                                  我评 {place.myStats.avgScore.toFixed(1)}
-                                </span>
-                              )}
-                              {place.amap?.openTime && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] text-[#8C7C72]">
-                                  <Clock size={10} />
-                                  {place.amap.openTime}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {thumb && (
-                            <img
-                              src={thumb}
-                              alt={place.title}
-                              loading="lazy"
-                              onError={(e) => {
-                                e.currentTarget.style.display = 'none';
-                              }}
-                              className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-[#EAE0D2] film-photo bg-[#F4EEE4]"
-                            />
-                          )}
-                        </div>
-                      </button>
-
-                      {/* AI Reason + Suggested Dish */}
-                      <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 space-y-1">
-                        <div className="text-[11px] font-bold text-[#C65B32]">
-                          推荐点单：{pick.suggestedDish}
-                        </div>
-                        <p className="text-[12px] leading-relaxed text-[#5A4B43]">
-                          {pick.reason}
-                        </p>
-                      </div>
-
-                      {/* Quick Action Bar */}
-                      <div className="pt-1.5 paper-dashed flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onSelectPlace(place)}
-                            className="rounded-lg bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[11px] font-semibold text-[#6B5B53] inline-flex items-center gap-0.5 active:scale-95"
-                          >
-                            <span>看详情</span>
-                            <ChevronRight size={11} />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleCopyInvite(place)}
-                            className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 active:scale-95 ${
-                              isCopied
-                                ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
-                                : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
-                            }`}
-                          >
-                            {isCopied ? <Check size={11} /> : <Share2 size={11} />}
-                            <span>{isCopied ? '已复制' : '约饭'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={inWish || addingWishId === place.id}
-                            onClick={() => handleAddWish(place)}
-                            className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 active:scale-95 ${
-                              inWish
-                                ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
-                                : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
-                            }`}
-                          >
-                            {inWish ? <BookmarkCheck size={11} /> : <BookmarkPlus size={11} />}
-                            <span>{inWish ? '已收' : '想吃'}</span>
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onRatePlace(place);
-                          }}
-                          className="shrink-0 rounded-full bg-[#E47D55] px-3 py-1 text-[11px] font-bold text-[#FFFDF9] inline-flex items-center gap-1 active:scale-95"
-                        >
-                          <Utensils size={11} />
-                          <span>去打分</span>
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })
-              )}
-
-              {/* Warm Summary Tip & Follow-up Tuning Chips */}
-              <div className="paper-card rounded-[20px] p-3.5 space-y-2.5 bg-[#FFFDF9]">
-                <p className="text-[12px] text-[#6B5B53] leading-relaxed">
-                  💌 {result.summaryTip}
-                </p>
-
-                <div className="flex items-center flex-wrap gap-1.5">
-                  {result.followUpChips.map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      disabled={running}
-                      onClick={() => {
-                        setQueryInput(chip);
-                        runRecommend(chip, { isFollowUp: true });
-                      }}
-                      className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[11px] font-medium text-[#6B5B53] active:scale-95"
-                    >
-                      {chip}
-                    </button>
-                  ))}
-
-                  {result.picks.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {activeConstraints.map((c) => (
+                  <span
+                    key={c.id}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                      c.hard
+                        ? 'bg-[#3B2F2A] text-[#FFFDF9] border-[#3B2F2A]'
+                        : 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                    }`}
+                  >
+                    <span>
+                      {c.hard ? '必须 · ' : '优先 · '}
+                      {c.label}
+                    </span>
                     <button
                       type="button"
-                      disabled={running}
                       onClick={() =>
-                        runRecommend(lastSubmittedQuery || queryInput, {
-                          excludeIds: shownPoiIds,
-                          isFollowUp: true,
-                        })
+                        applyConstraintEdit(activeConstraints.filter((item) => item.id !== c.id))
                       }
-                      className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-1 text-[11px] font-semibold text-[#C65B32] inline-flex items-center gap-1 active:scale-95"
+                      aria-label={`移除条件 ${c.label}`}
+                      className="opacity-75 hover:opacity-100"
                     >
-                      <RefreshCw size={10} />
-                      <span>换一批店</span>
+                      <X size={11} />
                     </button>
-                  )}
-                </div>
-
-                <div className="text-[10px] text-[#B5A79D] flex items-center justify-between pt-1">
-                  <span>
-                    引擎：
-                    {result.provider === 'primary'
-                      ? `DeepSeek (${result.modelName})`
-                      : result.provider === 'workers_ai'
-                        ? 'Cloudflare Workers AI 兜底'
-                        : '本地口碑规则引擎'}
                   </span>
-                  <span className="font-mono-receipt">
-                    {(result.timingMs.total / 1000).toFixed(1)}s
-                  </span>
-                </div>
+                ))}
               </div>
             </section>
           )}
+
+          {/* Stage 4 Verified Real Nearby Recommendations */}
+          {result && (() => {
+            const pendingPicks = result.pendingPicks ?? [];
+            const relaxSuggestions = result.relaxSuggestions ?? [];
+            const renderPickCard = (
+              pick: AiRecommendationPick,
+              idx: number,
+              isPendingCard = false
+            ) => {
+              const { place } = pick;
+              const thumb = place.amap?.photos?.[0];
+              const isCopied = copiedId === place.id;
+              const inWish =
+                pick.inWishList ||
+                wishPoiSet.ids.has(place.id) ||
+                wishPoiSet.names.has(place.title.trim());
+
+              return (
+                <article
+                  key={pick.poiId}
+                  style={{ animationDelay: `${idx * 55}ms` }}
+                  className={`animate-fade-up paper-card rounded-[22px] p-3.5 space-y-2.5 ${
+                    isPendingCard ? 'border-dashed border-[#DFC7A0] bg-[#FFFDF9]/90' : ''
+                  }`}
+                >
+                  {/* Top Badge Row (R7: honest evidence badge instead of fake 95% match) */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold border ${
+                          isPendingCard
+                            ? 'bg-[#FFF8EB] border-[#F0D6A8] text-[#9A6315]'
+                            : 'bg-[#FDF0E9] border-[#F4C8B3] text-[#C65B32]'
+                        }`}
+                      >
+                        #{idx + 1} {pick.badge}
+                      </span>
+                      {renderOpenStatusPill(pick.openStatus)}
+                      {inWish && (
+                        <span className="rounded-full bg-[#FAEEF0] border border-[#EFCFD4] px-2 py-0.5 text-[10px] font-semibold text-[#B45664]">
+                          想吃清单里
+                        </span>
+                      )}
+                    </div>
+                    {isPendingCard ? (
+                      <span className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-[#9A6315] shrink-0">
+                        <AlertTriangle size={11} />
+                        {pick.pendingCount ? `${pick.pendingCount}项待确认` : '部分待核实'}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-[#4E7552] shrink-0">
+                        <CheckCircle2 size={11} />
+                        {pick.matchedCount && pick.matchedCount > 0
+                          ? `已核实 ${pick.matchedCount} 项`
+                          : '口碑精选'}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Evidence tags & missing checks */}
+                  {((pick.evidenceTags?.length ?? 0) > 0 || (pick.missingChecks?.length ?? 0) > 0) && (
+                    <div className="flex flex-wrap gap-1">
+                      {(pick.evidenceTags ?? []).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-[#EEF4EE] border border-[#CBE0CD] px-1.5 py-0.5 text-[10px] font-medium text-[#3B5F40]"
+                        >
+                          ✓ {tag}
+                        </span>
+                      ))}
+                      {(pick.missingChecks ?? []).map((miss) => (
+                        <span
+                          key={miss}
+                          className="rounded-md bg-[#FFF8EB] border border-[#F0D6A8] px-1.5 py-0.5 text-[10px] font-medium text-[#8A5A12]"
+                        >
+                          ? {miss}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Shop Main Info (clickable -> PlaceDetailSheet) */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlace(place)}
+                    className="w-full text-left block active:opacity-85"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-serif-jp text-[16px] font-bold text-[#3B2F2A] leading-snug">
+                            {place.title}
+                          </h3>
+                          <span className="shrink-0 rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
+                            {pick.verifiedWalkMin
+                              ? `实测步行 ${pick.verifiedWalkMin}分`
+                              : formatDistance(place.distance)}
+                          </span>
+                        </div>
+
+                        <div className="mt-1 flex items-center gap-1 text-[11px] text-[#8C7C72]">
+                          <MapPin size={11} className="text-[#E47D55] shrink-0" />
+                          <span className="truncate">{place.address || place.district}</span>
+                        </div>
+
+                        {/* Ratings Strip */}
+                        <div className="mt-1.5 flex items-center flex-wrap gap-1.5">
+                          {place.amap?.rating && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFF7E0] border border-[#F0D68A] px-2 py-0.5 text-[10.5px] font-bold text-[#9E6E16]">
+                              <Star size={10} className="fill-[#E2AC44] text-[#E2AC44]" />
+                              高德 {place.amap.rating.toFixed(1)}
+                            </span>
+                          )}
+                          {place.baidu?.rating && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#F1F6FC] border border-[#C9DDF2] px-2 py-0.5 text-[10.5px] font-bold text-[#2F6396]">
+                              百度 {place.baidu.rating.toFixed(1)}
+                              {place.baidu.commentNum ? `(${place.baidu.commentNum}评)` : ''}
+                            </span>
+                          )}
+                          {(place.amap?.cost ?? place.baidu?.cost) && (
+                            <span className="rounded-full bg-[#F4F0E8] border border-[#E4D9C8] px-2 py-0.5 text-[10.5px] font-semibold text-[#6B5B53] font-mono-receipt">
+                              人均 ¥{place.amap?.cost ?? place.baidu?.cost}
+                            </span>
+                          )}
+                          {place.myStats && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2 py-0.5 text-[10.5px] font-bold text-[#C65B32]">
+                              <BowlScoreIcon fill="full" size={11} />
+                              我评 {place.myStats.avgScore.toFixed(1)}
+                            </span>
+                          )}
+                          {place.amap?.openTime && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[#8C7C72]">
+                              <Clock size={10} />
+                              {place.amap.openTime}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {thumb && (
+                        <img
+                          src={thumb}
+                          alt={place.title}
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-[#EAE0D2] film-photo bg-[#F4EEE4]"
+                        />
+                      )}
+                    </div>
+                  </button>
+
+                  {/* AI Reason + Suggested Dish */}
+                  <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3 py-2 space-y-1">
+                    <div className="text-[11px] font-bold text-[#C65B32]">
+                      推荐点单：{pick.suggestedDish}
+                    </div>
+                    <p className="text-[12px] leading-relaxed text-[#5A4B43]">
+                      {pick.reason}
+                    </p>
+                  </div>
+
+                  {/* Quick Action Bar */}
+                  <div className="pt-1.5 paper-dashed flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectPlace(place)}
+                        className="rounded-lg bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[11px] font-semibold text-[#6B5B53] inline-flex items-center gap-0.5 active:scale-95"
+                      >
+                        <span>看详情/路线</span>
+                        <ChevronRight size={11} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInvite(place)}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 active:scale-95 ${
+                          isCopied
+                            ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {isCopied ? <Check size={11} /> : <Share2 size={11} />}
+                        <span>{isCopied ? '已复制' : '约饭'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={inWish || addingWishId === place.id}
+                        onClick={() => handleAddWish(place)}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium border inline-flex items-center gap-1 active:scale-95 ${
+                          inWish
+                            ? 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                            : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                        }`}
+                      >
+                        {inWish ? <BookmarkCheck size={11} /> : <BookmarkPlus size={11} />}
+                        <span>{inWish ? '已收' : '想吃'}</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onRatePlace(place);
+                      }}
+                      className="shrink-0 rounded-full bg-[#E47D55] px-3 py-1 text-[11px] font-bold text-[#FFFDF9] inline-flex items-center gap-1 active:scale-95"
+                    >
+                      <Utensils size={11} />
+                      <span>去打分</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            };
+
+            return (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between px-1 text-[11px] text-[#8C7C72]">
+                  <span>
+                    核验通过 {result.picks.length} 家
+                    {pendingPicks.length > 0 ? ` · 待确认 ${pendingPicks.length} 家` : ''}
+                  </span>
+                  <span>点卡片查路线到达时间</span>
+                </div>
+
+                {result.picks.length === 0 ? (
+                  <div className="paper-card rounded-[20px] p-4 space-y-3">
+                    <div className="text-center space-y-1">
+                      <p className="text-sm font-bold text-[#4A3B31]">
+                        按你的必选条件，附近暂无全部核实通过的门店
+                      </p>
+                      <p className="text-xs text-[#8C7C72] leading-relaxed">{result.summaryTip}</p>
+                    </div>
+                    {relaxSuggestions.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                        {relaxSuggestions.map((s) => (
+                          <button
+                            key={s.label}
+                            type="button"
+                            onClick={() => handleRelaxAction(s)}
+                            className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-3 py-1.5 text-[11.5px] font-bold text-[#C65B32] active:scale-95"
+                          >
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  result.picks.map((pick, idx) => renderPickCard(pick, idx, false))
+                )}
+
+                {/* Collapsible Pending Verification Group (R7: never mixed with verified picks) */}
+                {pendingPicks.length > 0 && (
+                  <div className="space-y-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowPendingGroup((v) => !v)}
+                      className="w-full rounded-2xl bg-[#FFF8EB] border border-[#F0D6A8] px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-[#8A5A12]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <AlertTriangle size={13} />
+                        <span>
+                          还有 {pendingPicks.length} 家门店部分信息待确认（已避开明确冲突店）
+                        </span>
+                      </span>
+                      {showPendingGroup ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+                    {showPendingGroup &&
+                      pendingPicks.map((pick, idx) => renderPickCard(pick, idx, true))}
+                  </div>
+                )}
+
+                {/* Warm Summary Tip & Follow-up Tuning Chips */}
+                <div className="paper-card rounded-[20px] p-3.5 space-y-2.5 bg-[#FFFDF9]">
+                  <p className="text-[12px] text-[#6B5B53] leading-relaxed">
+                    💌 {result.summaryTip}
+                  </p>
+
+                  <div className="flex items-center flex-wrap gap-1.5">
+                    {result.followUpChips.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={running}
+                        onClick={() => {
+                          setQueryInput(chip);
+                          runRecommend(chip, { isFollowUp: true });
+                        }}
+                        className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-1 text-[11px] font-medium text-[#6B5B53] active:scale-95"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+
+                    {result.picks.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={running}
+                        onClick={() =>
+                          runRecommend(lastSubmittedQuery || queryInput, {
+                            excludeIds: shownPoiIds,
+                            isFollowUp: true,
+                            constraintsOverride:
+                              activeConstraints.length > 0 ? activeConstraints : undefined,
+                          })
+                        }
+                        className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-1 text-[11px] font-semibold text-[#C65B32] inline-flex items-center gap-1 active:scale-95"
+                      >
+                        <RefreshCw size={10} />
+                        <span>换一批店</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="text-[10px] text-[#B5A79D] flex items-center justify-between pt-1">
+                    <span>
+                      引擎：
+                      {result.provider === 'primary'
+                        ? `DeepSeek (${result.modelName})`
+                        : result.provider === 'workers_ai'
+                          ? 'Cloudflare Workers AI 兜底'
+                          : '本地严格条件筛选引擎'}
+                    </span>
+                    <span className="font-mono-receipt">
+                      {(result.timingMs.total / 1000).toFixed(1)}s
+                    </span>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
         </div>
       </div>
     </div>

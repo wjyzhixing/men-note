@@ -1,4 +1,9 @@
 import type { WorkerBindings } from '../types';
+import {
+  isDishViolatingConstraints,
+  parseConstraintsFromQuery,
+  type AiConstraint,
+} from './constraints';
 import { invokeStructuredLlmTool } from './llm';
 import {
   PLANNER_SYSTEM_PROMPT,
@@ -22,6 +27,7 @@ import type {
   AiRecommendationPick,
   AiRecommendRequest,
   AiRecommendResult,
+  AiRelaxSuggestion,
   AiSearchPlan,
   AiSseEvent,
   ResolvedTasteProfile,
@@ -38,22 +44,28 @@ function sanitizeSearchKeywords(raw: unknown, mode: 'noodle' | 'all'): string[] 
   return unique;
 }
 
-function buildRuleFallbackPlan(req: AiRecommendRequest, taste: ResolvedTasteProfile): AiSearchPlan {
+function buildRuleFallbackPlan(
+  req: AiRecommendRequest,
+  taste: ResolvedTasteProfile,
+  constraints: AiConstraint[]
+): AiSearchPlan {
   const q = req.query.trim();
+  const hasNoSpicy = constraints.some((c) => c.kind === 'no_spicy' && c.hard);
   const keywords: string[] = [];
   const concepts: AiSearchPlan['noodleConcepts'] = [];
 
-  const rules: Array<{ re: RegExp; kw: string; name: string; reason: string; cat: string }> = [
+  const rules: Array<{ re: RegExp; kw: string; name: string; reason: string; cat: string; spicy?: boolean }> = [
     { re: /拉面|豚骨|日式|味增|酱油/, kw: '拉面', name: '浓厚日式拉面', reason: '汤底醇厚配溏心蛋超治愈', cat: 'ramen' },
-    { re: /牛肉|牛腩|兰州|汤面|热汤|下雨|冷|暖/, kw: '牛肉面', name: '热乎红烧牛肉面', reason: '热汤驱寒，大口吃面最暖身', cat: 'chinese' },
-    { re: /辣|川|重庆|小面|麻辣|重口|解馋/, kw: '重庆小面', name: '香辣重庆小面', reason: '红油麻香很开胃，一口解馋', cat: 'chinese' },
+    { re: /牛肉|牛腩|兰州|汤面|热汤|下雨|冷|暖/, kw: '牛肉面', name: '热乎清汤牛肉面', reason: '热汤驱寒，大口吃面最暖身', cat: 'chinese' },
+    { re: /辣|川|重庆|小面|麻辣|重口|解馋/, kw: '重庆小面', name: '香辣重庆小面', reason: '红油麻香很开胃，一口解馋', cat: 'chinese', spicy: true },
     { re: /拌面|干拌|葱油|炸酱|燃面|炒面/, kw: '拌面', name: '现拌酱香干拌面', reason: '酱汁裹满每根面条，干爽过瘾', cat: 'dry' },
     { re: /意面|奶油|番茄|西餐|出片|闺蜜/, kw: '意面', name: '奶香/番茄手工意面', reason: '仪式感满满，颜值与口感双在线', cat: 'pasta' },
     { re: /乌冬|清淡|清爽|不油|养胃|荞麦/, kw: '乌冬', name: '清爽鲜汤乌冬面', reason: '低油顺滑，清爽暖胃无负担', cat: 'udon' },
-    { re: /米线|粉|螺蛳|过桥|酸辣粉/, kw: '米线', name: '热乎砂锅米线', reason: '爽滑弹牙，配菜丰富超满足', cat: 'rice' },
+    { re: /米线|粉|螺蛳|过桥|酸辣粉/, kw: '米线', name: '热乎清汤砂锅米线', reason: '爽滑弹牙，配菜丰富超满足', cat: 'rice' },
   ];
 
   for (const r of rules) {
+    if (r.spicy && hasNoSpicy) continue; // PRD v3.4 R7: NEVER trigger spicy rule under "不吃辣"!
     if (r.re.test(q)) {
       if (!keywords.includes(r.kw)) keywords.push(r.kw);
       concepts.push({ name: r.name, reason: r.reason, category: r.cat });
@@ -62,7 +74,10 @@ function buildRuleFallbackPlan(req: AiRecommendRequest, taste: ResolvedTasteProf
   }
 
   if (keywords.length === 0) {
-    if (taste.favoriteCategories[0] === 'ramen') {
+    if (hasNoSpicy) {
+      keywords.push('清汤面', '面馆');
+      concepts.push({ name: '清汤现煮汤面', reason: '清淡不辣，暖胃顺口', category: 'chinese' });
+    } else if (taste.favoriteCategories[0] === 'ramen') {
       keywords.push('拉面', '面馆');
       concepts.push({ name: '日式拉面', reason: '按你平时最爱的口味挑', category: 'ramen' });
     } else {
@@ -71,40 +86,64 @@ function buildRuleFallbackPlan(req: AiRecommendRequest, taste: ResolvedTasteProf
     }
   }
   if (concepts.length === 1) {
-    concepts.push({ name: '人气特色面馆', reason: '附近口碑高分稳妥备选', category: 'chinese' });
+    concepts.push({
+      name: hasNoSpicy ? '清爽清汤乌冬' : '人气特色面馆',
+      reason: hasNoSpicy ? '不辣稳妥备选' : '附近口碑高分稳妥备选',
+      category: hasNoSpicy ? 'udon' : 'chinese',
+    });
   }
 
-  const priceMatch = q.match(/(\d{2,3})\s*(?:元|块|以内|以下|左右|预算)/);
-  const maxPrice = priceMatch ? Number(priceMatch[1]) : req.previousContext?.lastMaxPrice;
-  const nearOnly = /很近|走路|步行|500|10分钟|就近/.test(q);
+  const priceConstraint = constraints.find((c) => c.kind === 'max_price');
+  const distConstraint = constraints.find((c) => c.kind === 'max_distance');
+  const openConstraint = constraints.find((c) => c.kind === 'open_at' && c.hard);
+  const maxPrice =
+    typeof priceConstraint?.value === 'number'
+      ? priceConstraint.value
+      : req.previousContext?.lastMaxPrice;
+  const radius =
+    typeof distConstraint?.value === 'number'
+      ? distConstraint.value
+      : /很近|走路|步行|500|10分钟|就近/.test(q)
+        ? 1000
+        : 2000;
 
   return {
-    empathyOpening: '收到你的点单啦～帮你结合当下口味和附近真实口碑，挑几家热乎靠谱的馆子！',
+    empathyOpening: '收到你的点单啦～帮你按明确条件核对附近真实口碑，挑几家靠谱的馆子！',
     noodleConcepts: concepts.slice(0, 3),
     searchKeywords: keywords.slice(0, 2),
     mode: /不想吃面|别的餐馆|换点别的/.test(q) ? 'all' : 'noodle',
-    radius: nearOnly ? 1000 : 2000,
+    radius,
     maxPrice: maxPrice && maxPrice >= 10 && maxPrice <= 500 ? maxPrice : undefined,
-    mustBeOpenNow: true,
-    preferSoloFriendly: /一个人|一人食|独食|下班|加班/.test(q),
-    preferLight: /清淡|清爽|不油|养胃/.test(q),
-    preferSpicy: /辣|重口|过瘾|麻/.test(q),
-    avoidKeywords: [],
+    mustBeOpenNow: Boolean(openConstraint) || true,
+    preferSoloFriendly: constraints.some((c) => c.kind === 'prefer_solo'),
+    preferLight: hasNoSpicy || constraints.some((c) => c.kind === 'prefer_light'),
+    preferSpicy: !hasNoSpicy && constraints.some((c) => c.kind === 'prefer_spicy'),
+    avoidKeywords: constraints
+      .filter((c) => c.kind === 'avoid_ingredient' && typeof c.value === 'string')
+      .map((c) => String(c.value)),
     checkWishList: true,
   };
 }
 
-function buildFallbackPick(cand: AiCandidateShop, idx: number, plan: AiSearchPlan): AiRecommendationPick {
+function buildFallbackPick(
+  cand: AiCandidateShop,
+  idx: number,
+  plan: AiSearchPlan,
+  constraints: AiConstraint[]
+): AiRecommendationPick {
   const { place, openStatus, inWishList, wishRecommendedNoodle } = cand;
-  const badge = inWishList
-    ? '清单顺路拔草'
-    : openStatus === 'open' && idx === 0
-      ? '最合当下胃口'
-      : place.amap?.rating && place.amap.rating >= 4.4
-        ? '高德高分口碑'
-        : place.distance <= 500
-          ? '超近走几步到'
-          : '稳妥人气备选';
+  const badge =
+    cand.bucket === 'pending'
+      ? '部分信息待确认'
+      : inWishList
+        ? '清单顺路拔草'
+        : openStatus === 'open' && idx === 0
+          ? '符合全部条件'
+          : place.amap?.rating && place.amap.rating >= 4.4
+            ? '高德高分口碑'
+            : place.distance <= 500
+              ? '超近走几步到'
+              : '稳妥人气备选';
 
   const parts: string[] = [];
   parts.push(`距你约 ${place.distance < 1000 ? `${place.distance}m` : `${(place.distance / 1000).toFixed(1)}km`}`);
@@ -115,25 +154,78 @@ function buildFallbackPick(cand: AiCandidateShop, idx: number, plan: AiSearchPla
     );
   }
   const refCost = place.amap?.cost ?? place.baidu?.cost;
-  if (refCost) parts.push(`人均约 ¥${refCost}`);
+  if (refCost) parts.push(`参考人均 ¥${refCost}（实际以点单为准）`);
   if (openStatus === 'open' && place.amap?.openTime) parts.push(`营业中（${place.amap.openTime}）`);
-  else if (openStatus === 'closed' && place.amap?.openTime) parts.push(`注意营业时间 ${place.amap.openTime}`);
+  else if (openStatus === 'closing_soon' && place.amap?.openTime) parts.push(`临近打烊（${place.amap.openTime}）`);
   if (inWishList) parts.push('刚好就在你的想吃清单里');
 
-  const dish =
+  const candidateDish =
     wishRecommendedNoodle ||
-    (place.amap?.tags[0] ? `店里招牌${place.amap.tags[0]}` : plan.noodleConcepts[0]?.name || '店里招牌面');
+    (place.amap?.tags[0] ? `店里招牌${place.amap.tags[0]}` : plan.noodleConcepts[0]?.name || '店里清汤招牌面');
+  const dish = isDishViolatingConstraints(candidateDish, constraints)
+    ? '店里清淡不辣招牌面（建议向店员确认）'
+    : candidateDish;
 
   return {
     poiId: place.id,
     matchScore: Math.max(72, Math.min(97, Math.round(95 - idx * 4))),
     badge,
     suggestedDish: dish,
-    reason: `${parts.join('，')}，很贴合你现在想吃的感觉。`,
+    reason: `${parts.join('，')}。`,
     openStatus,
     inWishList,
+    bucket: cand.bucket,
+    matchedCount: cand.matchedCount,
+    pendingCount: cand.pendingCount,
+    evidenceTags: cand.evidenceTags,
+    missingChecks: cand.missingChecks,
+    verifiedWalkMin: cand.verifiedWalkMin,
     place,
   };
+}
+
+function buildRelaxSuggestions(
+  constraints: AiConstraint[],
+  plan: AiSearchPlan,
+  pendingCount: number
+): AiRelaxSuggestion[] {
+  const suggestions: AiRelaxSuggestion[] = [];
+  if (pendingCount > 0) {
+    suggestions.push({
+      label: `看信息待确认的 ${pendingCount} 家`,
+      action: 'show_pending',
+    });
+  }
+  if (plan.radius < 3000) {
+    suggestions.push({
+      label: '扩大到 3 公里',
+      action: 'widen_radius',
+      value: 3000,
+    });
+  } else if (plan.radius < 5000) {
+    suggestions.push({
+      label: '扩大到 5 公里',
+      action: 'widen_radius',
+      value: 5000,
+    });
+  }
+  const priceHard = constraints.find((c) => c.kind === 'max_price' && c.hard && typeof c.value === 'number');
+  if (priceHard && typeof priceHard.value === 'number') {
+    const bumped = Math.min(200, priceHard.value + 15);
+    suggestions.push({
+      label: `把预算放宽到 ¥${bumped}`,
+      action: 'raise_budget',
+      value: bumped,
+    });
+  }
+  if (plan.mode === 'noodle') {
+    suggestions.push({
+      label: '看看附近全部餐馆',
+      action: 'switch_all',
+    });
+  }
+  // Note: PRD v3.4 §4.7.2: Dietary constraints (no_spicy / avoid_ingredient) are NEVER auto-relaxed!
+  return suggestions.slice(0, 3);
 }
 
 function normalizeSearchPlan(raw: Partial<AiSearchPlan>, fallback: AiSearchPlan): AiSearchPlan {
@@ -203,19 +295,29 @@ export async function runAiRecommendWorkflow(
   const tPlanStart = Date.now();
 
   const [taste, weather] = await Promise.all([tastePromise, weatherPromise]);
-  const fallbackPlan = buildRuleFallbackPlan(req, taste);
+  // PRD v3.4 R7: Use explicit user-edited constraints if passed, else parse deterministically from query
+  const activeConstraints: AiConstraint[] =
+    Array.isArray(req.constraints) && req.constraints.length > 0
+      ? req.constraints
+      : parseConstraintsFromQuery(cleanQuery, req.localTime);
+  const fallbackPlan = buildRuleFallbackPlan(req, taste, activeConstraints);
+  const hardSummary = activeConstraints
+    .filter((c) => c.hard)
+    .map((c) => c.label)
+    .join('、');
 
   const tasteBriefParts: string[] = [];
   if (taste.favoriteCategories.length > 0) tasteBriefParts.push(`常吃高分品类: ${taste.favoriteCategories.join('/')}`);
   if (taste.topTags.length > 0) tasteBriefParts.push(`喜欢标签: ${taste.topTags.slice(0, 4).join('、')}`);
   if (taste.recentShopNames.length > 0) tasteBriefParts.push(`近7天吃过(尽量换口味): ${taste.recentShopNames.slice(0, 4).join('、')}`);
   const weatherLine = weather ? `\n当前实时天气：${weather.summary}` : '';
+  const hardLine = hardSummary ? `\n用户明确硬性条件（必须严格遵守，绝不能推荐冲突项）：${hardSummary}` : '';
   const prevBrief = req.previousContext
     ? `\n上一轮上下文：原需求「${req.previousContext.lastQuery}」，关键词 [${req.previousContext.lastKeywords.join(',')}]${req.previousContext.lastMaxPrice ? `，预算<=¥${req.previousContext.lastMaxPrice}` : ''}；本轮是用户的追问微调。`
     : '';
 
   const plannerUserPrompt = `当前时间：${timeLabel}
-当前位置：${[req.location.city, req.location.district, req.location.landmark].filter(Boolean).join(' · ') || '用户当前位置'}${weatherLine}
+当前位置：${[req.location.city, req.location.district, req.location.landmark].filter(Boolean).join(' · ') || '用户当前位置'}${weatherLine}${hardLine}
 用户口味画像：${tasteBriefParts.join('；') || '暂无历史记录'}${prevBrief}
 
 用户说："""${cleanQuery}"""`;
@@ -230,6 +332,26 @@ export async function runAiRecommendWorkflow(
   });
 
   const plan = planRes ? normalizeSearchPlan(planRes.data, fallbackPlan) : fallbackPlan;
+  // Re-enforce explicit user constraints over LLM plan
+  const hardDist = activeConstraints.find((c) => c.kind === 'max_distance' && typeof c.value === 'number');
+  if (hardDist && typeof hardDist.value === 'number') {
+    plan.radius = Math.min(5000, Math.max(500, hardDist.value));
+  }
+  const hardPrice = activeConstraints.find((c) => c.kind === 'max_price' && typeof c.value === 'number');
+  if (hardPrice && typeof hardPrice.value === 'number') {
+    plan.maxPrice = hardPrice.value;
+  }
+  if (activeConstraints.some((c) => c.kind === 'no_spicy' && c.hard)) {
+    plan.preferSpicy = false;
+    plan.searchKeywords = plan.searchKeywords.filter((k) => !/辣|重庆|小面|螺蛳/.test(k));
+    if (plan.searchKeywords.length === 0) plan.searchKeywords = ['清汤面', '面馆'];
+    plan.noodleConcepts = plan.noodleConcepts.filter(
+      (c) => !isDishViolatingConstraints(c.name, activeConstraints)
+    );
+    if (plan.noodleConcepts.length === 0) {
+      plan.noodleConcepts = fallbackPlan.noodleConcepts;
+    }
+  }
   const planMs = Date.now() - tPlanStart;
 
   // Stream Stage 1 plan immediately so user sees empathy reply & noodle ideas in ~1-2s!
@@ -318,19 +440,27 @@ export async function runAiRecommendWorkflow(
   }
 
   const statsMap = await toolQueryCommunityReviews(env.DB, tencentPois, userId);
-  const candidates = toolFilterAndScoreCandidates(tencentPois, amapPois, baiduPois, statsMap, taste, plan, {
+  const candidates = await toolFilterAndScoreCandidates(tencentPois, amapPois, baiduPois, statsMap, taste, plan, {
     localTime: req.localTime,
     excludePoiIds: req.excludePoiIds,
+    constraints: activeConstraints,
+    origin: { lat: req.location.lat, lng: req.location.lng },
+    tencentKey: env.TENCENT_LBS_KEY,
+    amapKey: env.AMAP_WEB_KEY,
   });
   const toolsMs = Date.now() - tToolsStart;
 
   if (candidates.length === 0) {
+    const hardDesc = hardSummary || '当前筛选条件';
     const emptyResult: AiRecommendResult = {
       plan,
+      constraints: activeConstraints,
       weather: weather ?? undefined,
-      summaryTip: '这片范围暂时没找到合适营业中的店，可以试试扩大搜索范围或换个口味词哦～',
+      summaryTip: `附近暂未找到符合「${hardDesc}」的门店，可按下方按钮单独放宽非忌口条件再试试～`,
       picks: [],
-      followUpChips: ['扩大到5公里看看', '换成附近全部餐馆', '推荐热乎汤面'],
+      pendingPicks: [],
+      relaxSuggestions: buildRelaxSuggestions(activeConstraints, plan, 0),
+      followUpChips: ['扩大到3公里看看', '换成附近全部餐馆', '放宽预算试试'],
       provider: planRes?.provider ?? 'fallback',
       modelName: planRes?.modelName ?? 'rule-fallback',
       candidateCount: 0,
@@ -399,40 +529,67 @@ ${JSON.stringify(compactCandidates)}`;
   });
   const rankMs = Date.now() - tRankStart;
 
-  // --- STAGE 4: Grounding Verifier & Hydration (Zero Hallucination) ---
+  // --- STAGE 4: Grounding Verifier, Bucket Split & Dish Safety Check ---
   const candidateMap = new Map(candidates.map((c) => [c.place.id, c]));
-  const finalPicks: AiRecommendationPick[] = [];
+  const verifiedPicks: AiRecommendationPick[] = [];
+  const pendingPicks: AiRecommendationPick[] = [];
   const usedIds = new Set<string>();
 
   if (rankRes?.data && Array.isArray(rankRes.data.picks)) {
     for (const rawPick of rankRes.data.picks) {
       if (!rawPick || typeof rawPick.poiId !== 'string') continue;
-      const verified = candidateMap.get(rawPick.poiId);
-      if (!verified || usedIds.has(rawPick.poiId)) continue;
+      const cand = candidateMap.get(rawPick.poiId);
+      if (!cand || usedIds.has(rawPick.poiId)) continue;
       usedIds.add(rawPick.poiId);
 
+      const rawDish = (rawPick.suggestedDish || plan.noodleConcepts[0]?.name || '招牌面').trim().slice(0, 28);
+      const safeDish = isDishViolatingConstraints(rawDish, activeConstraints)
+        ? '清淡不辣招牌面（点单请与店家确认）'
+        : rawDish;
+
       const scoreNum = Number(rawPick.matchScore);
-      finalPicks.push({
-        poiId: verified.place.id,
+      const hydrated: AiRecommendationPick = {
+        poiId: cand.place.id,
         matchScore: Number.isFinite(scoreNum) ? Math.max(60, Math.min(99, Math.round(scoreNum))) : 90,
-        badge: (rawPick.badge || '精选推荐').trim().slice(0, 10),
-        suggestedDish: (rawPick.suggestedDish || plan.noodleConcepts[0]?.name || '招牌面').trim().slice(0, 28),
-        reason: (rawPick.reason || '很契合你现在的口味与距离需求。').trim().slice(0, 110),
-        openStatus: verified.openStatus,
-        inWishList: verified.inWishList,
-        place: verified.place,
-      });
-      if (finalPicks.length >= 5) break;
+        badge:
+          cand.bucket === 'pending'
+            ? '信息待确认'
+            : (rawPick.badge || '符合已知条件').trim().slice(0, 10),
+        suggestedDish: safeDish,
+        reason: (rawPick.reason || '贴合你本次筛选条件。').trim().slice(0, 110),
+        openStatus: cand.openStatus,
+        inWishList: cand.inWishList,
+        bucket: cand.bucket,
+        matchedCount: cand.matchedCount,
+        pendingCount: cand.pendingCount,
+        evidenceTags: cand.evidenceTags,
+        missingChecks: cand.missingChecks,
+        verifiedWalkMin: cand.verifiedWalkMin,
+        place: cand.place,
+      };
+      if (cand.bucket === 'verified') {
+        if (verifiedPicks.length < 5) verifiedPicks.push(hydrated);
+      } else {
+        if (pendingPicks.length < 5) pendingPicks.push(hydrated);
+      }
     }
   }
 
-  // Guarantee at least 3 real picks (or all available if < 3) using deterministic verified fallback
-  const targetCount = Math.min(4, candidates.length);
-  for (let i = 0; i < candidates.length && finalPicks.length < targetCount; i += 1) {
-    const c = candidates[i];
+  // Deterministic backfill WITHIN each bucket ONLY (never promotes pending to verified or adds excluded shops!)
+  const verifiedCands = candidates.filter((c) => c.bucket === 'verified');
+  const pendingCands = candidates.filter((c) => c.bucket === 'pending');
+
+  for (const c of verifiedCands) {
+    if (verifiedPicks.length >= Math.min(4, verifiedCands.length)) break;
     if (usedIds.has(c.place.id)) continue;
     usedIds.add(c.place.id);
-    finalPicks.push(buildFallbackPick(c, finalPicks.length, plan));
+    verifiedPicks.push(buildFallbackPick(c, verifiedPicks.length, plan, activeConstraints));
+  }
+  for (const c of pendingCands) {
+    if (pendingPicks.length >= Math.min(5, pendingCands.length)) break;
+    if (usedIds.has(c.place.id)) continue;
+    usedIds.add(c.place.id);
+    pendingPicks.push(buildFallbackPick(c, pendingPicks.length, plan, activeConstraints));
   }
 
   const followUpChips =
@@ -444,14 +601,24 @@ ${JSON.stringify(compactCandidates)}`;
       : ['换更近一点的', '预算再低一点', '换个清爽口味'];
 
   const summaryTip =
-    (rankRes?.data?.summaryTip || '').trim().slice(0, 60) ||
-    '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～';
+    verifiedPicks.length === 0 && pendingPicks.length > 0
+      ? `附近暂没有所有条件均已核实的门店，下方整理了 ${pendingPicks.length} 家无冲突但部分信息待确认的候选，出发前可致电店家确认～`
+      : (rankRes?.data?.summaryTip || '').trim().slice(0, 60) ||
+        '挑好心仪的那一碗就出发吧，吃完走出店门前记得摘下纸围裙哦～';
+
+  const relaxSuggestions =
+    verifiedPicks.length === 0
+      ? buildRelaxSuggestions(activeConstraints, plan, pendingPicks.length)
+      : [];
 
   const result: AiRecommendResult = {
     plan,
+    constraints: activeConstraints,
     weather: weather ?? undefined,
     summaryTip,
-    picks: finalPicks,
+    picks: verifiedPicks,
+    pendingPicks,
+    relaxSuggestions,
     followUpChips,
     provider: rankRes?.provider ?? planRes?.provider ?? 'fallback',
     modelName: rankRes?.modelName ?? planRes?.modelName ?? 'rule-fallback',

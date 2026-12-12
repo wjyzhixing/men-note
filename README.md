@@ -2,19 +2,19 @@
 
 <img src="public/favicon.svg" width="96" height="96" alt="麺と私 · 吃面手账 Logo" />
 
-# 麺と私 · 吃面手账（MenNote · v3.2）
+# 麺と私 · 吃面手账（MenNote · v3.4）
 
 **把热气腾腾的每一碗，写进生活里。**
 
 灵感来自电影《花束般的恋爱》中八谷绢的个人拉面博客《麺と女子大生》——<br/>
-一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **随手记面 · Canvas 高清打卡海报 · 腾讯+高德双源附近找面 · 站内暖色交互地图与多模式路线规划 · AI Workflow+Tools 实时天气选面 · 跨手机云端同步** 于一体。
+一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **默认私密手账与显式面友短评隔离 · 多账号本地空间隔离 · Sync v2 版本冲突保护 · 30 天回收站 · 完整离线 ZIP（含照片）归档 · 站内交互地图与到达打烊提醒 · AI 严格条件选面** 于一体。
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.2-E47D55?style=flat-square" alt="Version v3.2" />
+  <img src="https://img.shields.io/badge/Version-v3.4-E47D55?style=flat-square" alt="Version v3.4" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20TS-3B2F2A?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/AI-Workflow%20%2B%20Tools%20SSE-C65B32?style=flat-square" alt="AI Workflow + Tools" />
-  <img src="https://img.shields.io/badge/LBS-AMap%202.0%20%2B%20Routing-E2AC44?style=flat-square" alt="AMap 2.0 + Routing" />
-  <img src="https://img.shields.io/badge/iOS-PWA%20Offline%20First-7F9E82?style=flat-square&logo=apple&logoColor=white" alt="iOS PWA" />
+  <img src="https://img.shields.io/badge/Privacy-Default%20Private%20%2B%20Sync%20v2-4E7552?style=flat-square" alt="Privacy + Sync v2" />
+  <img src="https://img.shields.io/badge/AI-Strict%20Constraints%20%2B%20ETA-C65B32?style=flat-square" alt="AI Strict Constraints" />
+  <img src="https://img.shields.io/badge/Backup-Offline%20ZIP%20%2B%20SHA256-E2AC44?style=flat-square" alt="Offline ZIP Backup" />
   <img src="https://img.shields.io/badge/Cloud-Cloudflare%20D1%20%7C%20Sealos-D98892?style=flat-square" alt="Cloudflare | Sealos" />
 </p>
 
@@ -85,10 +85,11 @@
 
 ---
 
-## ✨ 核心特性（v1.0 → v3.2 演进全览）
+## ✨ 核心特性（v1.0 → v3.4 演进全览）
 
 | 模块 | 版本 | 亮点细节 |
 | :--- | :--- | :--- |
+| **可靠与安心（隐私边界 / 多账号隔离 / Sync v2 / 回收站 / 完整 ZIP / AI 严格条件与到达提醒）** | `v3.4` | **R1 隐私隔离**：新建手账默认「仅自己可见」，公开评价拆分为独立 `public_contributions` 快照（支持「仅贡献评分」与「140 字短评 + 最多 1 张独立公开副本图」+ 实时预览 + 随时/离线优先撤回 + 私密照片 Bearer 鉴权）；**R2 空间隔离**：IndexedDB 升级 Dexie v4 按 `origin::userId / guest` 物理隔离，支持游客→首登幂等选择性合并、退出保留锁定或清空缓存及跨标签页 `BroadcastChannel` 切换；**R3 Sync v2**：服务端单调 `change_seq`、`opId` 幂等、`baseVersion` 冲突弹窗三选一、`localRev` 防并发图传覆盖及 7 种真实同步态；**R4 示例隔离**：示例手账彻底退出计数/花费/红黑榜/同步与备份并支持「用它作模板」；**R5 30 天回收站**：软删除 + Toast 一键撤销 + 恢复默认私密 + 彻底删除防复活墓碑；**R6 离线完整 ZIP**：`fflate` + SHA-256 去重媒体打包、缺图预警、防篡改校验与导入前差异预演；**R7 严控 AI & 到达 ETA**：否定优先解析（「不吃辣」绝不误触发辣店）、硬/软条件拆分 `verified / pending` 分组、实测步行路线核验与单操作放宽建议，门店路线卡实时计算预计到达时间并提示临近打烊/午休/跨午夜 |
 | **站内交互地图与多模式路线规划** | `v3.2` | 接入 **高德 JS API 2.0 马卡龙暖色调底图**（经 Worker `/_AMapService/*` 官方安全代理注入 `jscode`，安全密钥绝不暴露前端）；「附近找面」支持 **列表 / 地图双视图切换**（手账风面碗气泡标点 + 底部迷你店铺卡，零额外 POI 配额）；门店详情内嵌 **步行 / 骑行 / 公交地铁 / 驾车** 站内路线规划（腾讯主通道 + 高德兜底 + 边缘/前端双层缓存），直观呈现耗时、票价、地铁出入口、地图路径折线与逐段文字指引 |
 | **实时天气融合 + 极速性能架构** | `v3.1` | AI 工作流新增 **高德实时天气工具**（30 分钟边缘缓存），结合当下阴晴冷暖动态推荐热汤面/凉拌面；启用 DeepSeek 低思考开销模式，SSE 全程缩短至 ~8.6s；「附近」与「AI 推荐」均支持 `sessionStorage` 切页零延迟恢复；前端 8 大重型模块 `React.lazy` 懒加载分包，主包由 556 KB 降至 282 KB，并配备暖纸风全局 `ErrorBoundary` |
 | **AI 选面小助手（Workflow + Tools）** | `v3.0–3.1` | 说出当下心情、预算、人数或忌口，**4 阶段确定性工作流**实时 SSE 推送进度：先给温柔共情与面类建议，再并发调用 **个人手账口味 DNA（防连吃重复 + 自动剔除避雷黑名单 + 关联想吃清单）+ 高德实时天气 + 腾讯搜店 + 高德评分/营业状态 + 面友口碑**，零幻觉精选 3~5 家附近真店卡片；内置 **DeepSeek 主模型 + Cloudflare Workers AI（免费日额）+ 本地规则引擎** 三重高可用兜底，支持「换一批 / 更近点 / 预算更低」一键微调 |

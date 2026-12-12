@@ -10,6 +10,7 @@ import {
   type PosterOptions,
 } from '../types/noodle';
 import { loadImage } from './image';
+import { fetchAuthorizedPhotoDataUrl } from './authMedia';
 import { resolveApiUrl } from '../services/api';
 
 const SERIF_FONT = "'HappyZcool-2016', 'Yuanti SC', 'Hiragino Maru Gothic ProN', 'YouYuan', 'PingFang SC', sans-serif";
@@ -871,7 +872,8 @@ export async function renderPosterDataUrl(
   let loadedImg: HTMLImageElement | null = null;
   if (entry.photos[0]) {
     try {
-      loadedImg = await loadImage(resolveApiUrl(entry.photos[0]));
+      const authorizedDataUrl = await fetchAuthorizedPhotoDataUrl(entry.photos[0]);
+      loadedImg = await loadImage(authorizedDataUrl || resolveApiUrl(entry.photos[0]));
     } catch {
       loadedImg = null;
     }

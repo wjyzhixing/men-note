@@ -4,10 +4,11 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Globe,
   Home,
+  Lock,
   MapPin,
   Plus,
+  ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -29,15 +30,17 @@ import {
   type WeatherType,
 } from '../types/noodle';
 import { loadDraft, saveDraft } from '../db/database';
-import { apiNearbyPlaces, apiRegeoLocation, resolveApiUrl } from '../services/api';
+import { apiNearbyPlaces, apiRegeoLocation } from '../services/api';
 import { compressImageFile } from '../utils/image';
 import { formatDistance, getCurrentGpsPosition } from '../utils/location';
+import { AuthImage } from './AuthImage';
 import { BowlRatingInput } from './BowlRatingInput';
 import { CategoryArtIcon, RubberStamp, WeatherArtIcon } from './icons/NoodleIcons';
 
 export interface EntryFormPrefill {
   shopName?: string;
   noodleName?: string;
+  category?: NoodleCategory;
   note?: string;
   poiId?: string;
   shopAddress?: string;
@@ -49,6 +52,7 @@ export interface EntryFormPrefill {
 interface EntryFormSheetProps {
   open: boolean;
   editingEntry: NoodleEntry | null;
+  isPublished?: boolean;
   prefill?: EntryFormPrefill | null;
   onClose: () => void;
   onSave: (entry: NoodleEntry, fromWishId?: string) => Promise<void>;
@@ -72,6 +76,7 @@ function createId(): string {
 export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   open,
   editingEntry,
+  isPublished = false,
   prefill,
   onClose,
   onSave,
@@ -105,7 +110,6 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   const [shopAddress, setShopAddress] = useState<string | undefined>(undefined);
   const [shopLat, setShopLat] = useState<number | undefined>(undefined);
   const [shopLng, setShopLng] = useState<number | undefined>(undefined);
-  const [isPublicReview, setIsPublicReview] = useState(true);
 
   const [pickingNearby, setPickingNearby] = useState(false);
   const [nearbyLoading, setNearbyLoading] = useState(false);
@@ -149,17 +153,16 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
       setShopAddress(editingEntry.shopAddress);
       setShopLat(editingEntry.shopLat);
       setShopLng(editingEntry.shopLng);
-      setIsPublicReview(editingEntry.isPublicReview !== false);
       setPickingNearby(false);
       setShowDetails(true);
       return;
     }
 
-    // Fresh create mode (optionally prefilled from Wish List or Nearby Place)
+    // Fresh create mode (optionally prefilled from Wish List, Nearby Place, or Sample Template)
     setNoodleName(prefill?.noodleName ?? '');
     setShopName(prefill?.shopName ?? '');
     setIsHomemade(false);
-    setCategory('ramen');
+    setCategory(prefill?.category ?? 'ramen');
     setOverallScore(4.5);
     setEnableSubScores(true);
     setSubScores({ noodle: 4, soupOrSauce: 4, toppings: 4, vibe: 4 });
@@ -177,7 +180,6 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setShopAddress(prefill?.shopAddress);
     setShopLat(prefill?.shopLat);
     setShopLng(prefill?.shopLng);
-    setIsPublicReview(true);
     setPickingNearby(false);
     setShowDetails(true);
 
@@ -218,6 +220,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         note,
         photos,
         useFilmFilter,
+        poiId,
+        shopAddress,
+        shopLat,
+        shopLng,
       }).catch(() => {
         // Ignore silent draft errors
       });
@@ -245,6 +251,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     note,
     photos,
     useFilmFilter,
+    poiId,
+    shopAddress,
+    shopLat,
+    shopLng,
   ]);
 
   if (!open) return null;
@@ -274,6 +284,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     if (pendingDraft.note) setNote(pendingDraft.note);
     if (pendingDraft.photos) setPhotos(pendingDraft.photos);
     if (typeof pendingDraft.useFilmFilter === 'boolean') setUseFilmFilter(pendingDraft.useFilmFilter);
+    if (pendingDraft.poiId) setPoiId(pendingDraft.poiId);
+    if (pendingDraft.shopAddress) setShopAddress(pendingDraft.shopAddress);
+    if (typeof pendingDraft.shopLat === 'number') setShopLat(pendingDraft.shopLat);
+    if (typeof pendingDraft.shopLng === 'number') setShopLng(pendingDraft.shopLng);
     setPendingDraft(null);
   };
 
@@ -437,8 +451,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         shopAddress: isHomemade ? undefined : shopAddress,
         shopLat: isHomemade ? undefined : shopLat,
         shopLng: isHomemade ? undefined : shopLng,
-        isPublicReview: isHomemade ? false : isPublicReview,
+        isPublicReview: false, // R1: Strictly private on create/edit; public publishing is explicit in detail view
         isSample: false,
+        serverVersion: editingEntry?.serverVersion,
+        localRev: editingEntry?.localRev,
         createdAt: editingEntry?.createdAt ?? now,
         updatedAt: now,
       };
@@ -475,9 +491,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
             <h2 className="font-serif-jp text-[16px] font-bold text-[#3B2F2A]">
               {editingEntry ? '编辑这碗面' : '记一碗新面'}
             </h2>
-            {prefill?.fromWishId && (
-              <p className="text-[10.5px] text-[#7F9E82]">来自想吃清单 · 拔草打卡</p>
-            )}
+            <p className="text-[10.5px] text-[#4E7552] inline-flex items-center gap-0.5 justify-center">
+              <Lock size={10} />
+              <span>{prefill?.fromWishId ? '想吃拔草 · 仅自己可见' : '仅自己可见'}</span>
+            </p>
           </div>
           <button
             type="button"
@@ -511,6 +528,15 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                   忽略
                 </button>
               </div>
+            </div>
+          )}
+
+          {editingEntry && isPublished && (
+            <div className="rounded-2xl bg-[#EEF4EE] border border-[#CBE0CD] px-3.5 py-2.5 flex items-start gap-2 text-[11.5px] text-[#3B5F40]">
+              <ShieldCheck size={15} className="shrink-0 mt-0.5" />
+              <span>
+                这条记录曾另行发布过面友评价。此处修改仅保存在私人手账，不会自动同步到公开评价；若切换面馆或改为在家自煮，公开评价将自动撤回。
+              </span>
             </div>
           )}
 
@@ -552,8 +578,8 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                     className="w-full h-full block"
                     title="设为封面"
                   >
-                    <img
-                      src={resolveApiUrl(src)}
+                    <AuthImage
+                      src={src}
                       alt={`面食照片 ${idx + 1}`}
                       className={`w-full h-full object-cover ${useFilmFilter ? 'film-filter' : ''}`}
                     />
@@ -1043,37 +1069,13 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                   />
                 </div>
 
-                {/* Anonymous Public Review Switch */}
-                {!isHomemade && (
-                  <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Globe size={15} className="text-[#7F9E82] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#3B2F2A]">
-                          匿名分享评价给附近面友
-                        </div>
-                        <div className="text-[10.5px] text-[#8C7C72]">
-                          脱敏显示昵称首字与评分短评，关闭则仅自己可见
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isPublicReview}
-                      onClick={() => setIsPublicReview((v) => !v)}
-                      className={`w-10 h-5.5 rounded-full p-0.5 transition-colors shrink-0 ${
-                        isPublicReview ? 'bg-[#7F9E82]' : 'bg-[#D9CEC0]'
-                      }`}
-                    >
-                      <span
-                        className={`block w-4.5 h-4.5 rounded-full bg-white shadow-xs transition-transform ${
-                          isPublicReview ? 'translate-x-4.5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                )}
+                {/* R1: Private by default guarantee */}
+                <div className="flex items-center gap-2 rounded-2xl bg-[#EEF4EE]/70 border border-[#CBE0CD] px-3 py-2.5 text-[11.5px] text-[#3B5F40]">
+                  <Lock size={14} className="shrink-0" />
+                  <span>
+                    手账正文、同行人、价格与所有照片默认仅自己可见；保存后如需分享给面友，可在详情页单独勾选发布范围。
+                  </span>
+                </div>
               </div>
             )}
           </section>
@@ -1083,7 +1085,11 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
             disabled={saving}
             className="w-full rounded-2xl bg-[#E47D55] py-3.5 text-[15px] font-bold text-[#FFFDF9] shadow-[0_6px_18px_rgba(228,125,85,0.34)] active:scale-[0.98] transition-transform disabled:opacity-50"
           >
-            {saving ? '正在收进手账本…' : editingEntry ? '保存修改' : '收进我的吃面手账'}
+            {saving
+              ? '正在收进手账本…'
+              : editingEntry
+                ? '保存私人修改'
+                : '存入手账 · 仅自己可见'}
           </button>
         </form>
       </div>

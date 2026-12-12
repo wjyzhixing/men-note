@@ -53,6 +53,10 @@ export interface SyncEntryPayload {
   shopLat?: number;
   shopLng?: number;
   isPublicReview?: boolean;
+  serverVersion?: number;
+  changeSeq?: number;
+  trashedAt?: number | null;
+  purgeAfter?: number | null;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number | null;
@@ -72,7 +76,42 @@ export interface SyncWishPayload {
   lng?: number;
   visited: boolean;
   linkedEntryId?: string;
+  serverVersion?: number;
+  changeSeq?: number;
+  trashedAt?: number | null;
+  purgeAfter?: number | null;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number | null;
+}
+
+export type PublicContributionScope = 'score_only' | 'short_review';
+
+export interface PublicContributionRecord {
+  id: string;
+  entryId: string;
+  poiId: string;
+  shopName: string;
+  noodleName: string;
+  category: string;
+  overallScore: number;
+  scope: PublicContributionScope;
+  shortComment: string;
+  publicPhotoId?: string;
+  publicPhotoUrl?: string;
+  authorLabel: string;
+  version: number;
+  publishedAt: number;
+  updatedAt: number;
+  revokedAt?: number | null;
+}
+
+export interface SyncV2Op {
+  opId: string;
+  entityType: 'entry' | 'wish' | 'contribution';
+  entityId: string;
+  action: 'upsert' | 'trash' | 'restore' | 'purge' | 'revoke';
+  baseVersion: number;
+  localRev: number;
+  payload?: SyncEntryPayload | SyncWishPayload | Record<string, unknown>;
 }

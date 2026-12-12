@@ -4,10 +4,13 @@ import {
   ChevronLeft,
   Copy,
   Edit3,
+  Globe,
   Home,
+  Lock,
   MapPin,
   Navigation,
   Share2,
+  Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -18,9 +21,10 @@ import {
   REVISIT_META,
   WEATHER_OPTIONS,
   type NoodleEntry,
+  type PublicContribution,
 } from '../types/noodle';
-import { resolveApiUrl } from '../services/api';
 import { copyToClipboard, getMapNavLinks } from '../utils/location';
+import { AuthImage } from './AuthImage';
 import {
   BowlScoreIcon,
   CategoryArtIcon,
@@ -31,18 +35,24 @@ import { RadarChart } from './RadarChart';
 
 interface EntryDetailViewProps {
   entry: NoodleEntry | null;
+  contribution?: PublicContribution | null;
   onClose: () => void;
   onEdit: (entry: NoodleEntry) => void;
   onDelete: (id: string) => void;
   onOpenPoster: (entry: NoodleEntry) => void;
+  onOpenPublish?: (entry: NoodleEntry) => void;
+  onUseAsTemplate?: (entry: NoodleEntry) => void;
 }
 
 export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
   entry,
+  contribution,
   onClose,
   onEdit,
   onDelete,
   onOpenPoster,
+  onOpenPublish,
+  onUseAsTemplate,
 }) => {
   const [activePhoto, setActivePhoto] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -100,9 +110,13 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
         {/* Blog-style Scrollable Content */}
         <div className="flex-1 overflow-y-auto no-scrollbar px-4 pt-4 pb-12 space-y-4">
           {confirmDelete && (
-            <div className="rounded-2xl bg-[#FAEEF0] border border-[#EFCFD4] p-3.5 flex items-center justify-between gap-2 text-xs">
-              <span className="text-[#9E4250] font-medium">确定删掉这碗面的手账记录吗？</span>
-              <div className="flex items-center gap-2 shrink-0">
+            <div className="rounded-2xl bg-[#FAEEF0] border border-[#EFCFD4] p-3.5 space-y-2 text-xs">
+              <p className="text-[#9E4250] font-medium leading-relaxed">
+                {entry.isSample
+                  ? '确定移除这篇示例手账吗？'
+                  : '将移入回收站保留 30 天，随时可撤销或恢复（若已公开发布给面友，将自动撤回）。'}
+              </p>
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
@@ -118,9 +132,30 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                   }}
                   className="rounded-full bg-[#D95D48] px-3 py-1 text-white font-bold"
                 >
-                  删除
+                  {entry.isSample ? '移除示例' : '移入回收站'}
                 </button>
               </div>
+            </div>
+          )}
+
+          {entry.isSample && (
+            <div className="rounded-2xl bg-[#FFF8EB] border border-[#F0D6A8] p-3 flex items-center justify-between gap-2 text-xs">
+              <div className="text-[#6B4B19] leading-snug">
+                <span className="font-bold">示例手账</span> · 不计入统计、云同步与备份
+              </div>
+              {onUseAsTemplate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onUseAsTemplate(entry);
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#C65B32] px-3 py-1.5 text-[11px] font-bold text-white"
+                >
+                  <Sparkles size={12} />
+                  用它作模板记一碗
+                </button>
+              )}
             </div>
           )}
 
@@ -133,8 +168,8 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
               {entry.photos.length > 0 && (
                 <div>
                   <div className="relative aspect-[4/3] w-full rounded-[16px] overflow-hidden bg-[#F5EFE5] border border-[#EAE0D2]">
-                    <img
-                      src={resolveApiUrl(entry.photos[safePhotoIdx])}
+                    <AuthImage
+                      src={entry.photos[safePhotoIdx]}
                       alt={entry.noodleName}
                       className={`w-full h-full object-cover ${
                         entry.useFilmFilter ? 'film-filter' : ''
@@ -154,7 +189,7 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                               : 'border-transparent opacity-65'
                           }`}
                         >
-                          <img src={resolveApiUrl(photo)} alt="" className="w-full h-full object-cover" />
+                          <AuthImage src={photo} alt="" className="w-full h-full object-cover" />
                         </button>
                       ))}
                     </div>
@@ -336,6 +371,50 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                       #{tag}
                     </span>
                   ))}
+                </div>
+              )}
+
+              {/* R1: Explicit Privacy & Optional Public Review Card */}
+              {!entry.isSample && (
+                <div className="pt-3 paper-dashed">
+                  <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3 flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {contribution && !contribution.revokedAt && !contribution.pendingRevoke ? (
+                        <Globe size={16} className="text-[#C65B32] shrink-0" />
+                      ) : (
+                        <Lock size={16} className="text-[#4E7552] shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#3B2F2A]">
+                          {contribution && !contribution.revokedAt && !contribution.pendingRevoke
+                            ? contribution.scope === 'short_review'
+                              ? '已向面友公开短评'
+                              : '已向面友贡献评分'
+                            : contribution?.pendingRevoke
+                              ? '公开评价待联网撤回'
+                              : '仅自己可见'}
+                        </div>
+                        <p className="text-[10.5px] text-[#8C7C72] truncate">
+                          {entry.isHomemade
+                            ? '自煮手账仅限私人珍藏'
+                            : contribution && !contribution.revokedAt && !contribution.pendingRevoke
+                              ? '与私人手账完全隔离，可随时编辑或撤回'
+                              : '不会对外公开日记和照片，也可手动分享给面友'}
+                        </p>
+                      </div>
+                    </div>
+                    {!entry.isHomemade && onOpenPublish && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPublish(entry)}
+                        className="shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold border border-[#F4C8B3] bg-[#FDF0E9] text-[#C65B32] active:scale-95"
+                      >
+                        {contribution && !contribution.revokedAt && !contribution.pendingRevoke
+                          ? '管理公开'
+                          : '分享给面友'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

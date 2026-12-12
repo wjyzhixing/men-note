@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bike,
   Car,
   ChevronDown,
   ChevronUp,
+  Clock,
   Footprints,
   LocateFixed,
   Navigation,
+  Phone,
   Route,
   TrainFront,
 } from 'lucide-react';
@@ -22,10 +25,12 @@ import {
   getCurrentGpsPosition,
   loadCachedNearbyState,
 } from '../utils/location';
+import { evaluateRouteArrival } from '../utils/openHours';
 import { NoodleMapView } from './NoodleMapView';
 
 interface PlaceRoutePanelProps {
   place: NearbyPlace;
+  openTime?: string;
   userLocation?: ResolvedLocation | null;
   initialExpanded?: boolean;
 }
@@ -43,6 +48,7 @@ const ROUTE_MODES: Array<{
 
 export const PlaceRoutePanel: React.FC<PlaceRoutePanelProps> = ({
   place,
+  openTime,
   userLocation,
   initialExpanded = false,
 }) => {
@@ -58,6 +64,30 @@ export const PlaceRoutePanel: React.FC<PlaceRoutePanelProps> = ({
   const [loadingRoute, setLoadingRoute] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [showAllSteps, setShowAllSteps] = useState(false);
+  const [clockTs, setClockTs] = useState(() => Date.now());
+
+  // Recompute arrival ETA on visibility return and every 30s while panel is open (AC14)
+  useEffect(() => {
+    if (!expanded) return;
+    setClockTs(Date.now());
+    const interval = window.setInterval(() => setClockTs(Date.now()), 30_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') setClockTs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [expanded, mode, route?.durationMin]);
+
+  const effectiveOpenTime =
+    openTime || place.amap?.openTimeWeek || place.amap?.openTime || place.baidu?.openTime;
+
+  const arrivalEval = useMemo(() => {
+    if (!route) return null;
+    return evaluateRouteArrival(effectiveOpenTime, route.durationMin, new Date(clockTs));
+  }, [effectiveOpenTime, route, clockTs]);
 
   // Sync external userLocation updates
   useEffect(() => {
@@ -274,6 +304,51 @@ export const PlaceRoutePanel: React.FC<PlaceRoutePanelProps> = ({
 
                     {route.notice && (
                       <p className="text-[11px] text-[#A87822] pt-0.5">{route.notice}</p>
+                    )}
+
+                    {/* R7 / AC14: Arrival ETA & Closing-Time / Midday-Break / Overnight Reminder */}
+                    {arrivalEval && (
+                      <div
+                        className={`mt-2 rounded-xl px-2.5 py-2 border text-[11px] space-y-0.5 ${
+                          arrivalEval.status === 'open'
+                            ? 'bg-[#EEF4EE]/85 border-[#CBE0CD] text-[#3B5F40]'
+                            : arrivalEval.status === 'closing_soon'
+                              ? 'bg-[#FFF8EB] border-[#F0D6A8] text-[#8A5A12]'
+                              : arrivalEval.status === 'closed' ||
+                                  arrivalEval.status === 'midday_break'
+                                ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]'
+                                : 'bg-[#FAF6F0] border-[#E7DAC6] text-[#6B5B53]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span className="inline-flex items-center gap-1 min-w-0">
+                            {arrivalEval.status === 'open' || arrivalEval.status === 'unknown' ? (
+                              <Clock size={12} className="shrink-0" />
+                            ) : (
+                              <AlertTriangle size={12} className="shrink-0" />
+                            )}
+                            <span className="truncate">{arrivalEval.headline}</span>
+                          </span>
+                          {place.tel &&
+                            (arrivalEval.status === 'closing_soon' ||
+                              arrivalEval.status === 'closed' ||
+                              arrivalEval.status === 'midday_break' ||
+                              arrivalEval.status === 'unknown') && (
+                              <a
+                                href={`tel:${place.tel.split(/[,;，；\s]/)[0]}`}
+                                className="shrink-0 inline-flex items-center gap-0.5 underline font-bold"
+                              >
+                                <Phone size={10} />
+                                致电确认
+                              </a>
+                            )}
+                        </div>
+                        {arrivalEval.detail && (
+                          <p className="text-[10.5px] opacity-90 leading-snug">
+                            {arrivalEval.detail}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
 

@@ -4,10 +4,17 @@ import { PaperApronIcon } from './icons/NoodleIcons';
 
 interface EasterEggToastProps {
   message: string | null;
+  actionLabel?: string;
+  onAction?: () => void;
   onClose: () => void;
 }
 
-export const EasterEggToast: React.FC<EasterEggToastProps> = ({ message, onClose }) => {
+export const EasterEggToast: React.FC<EasterEggToastProps> = ({
+  message,
+  actionLabel,
+  onAction,
+  onClose,
+}) => {
   if (!message) return null;
 
   return (
@@ -22,6 +29,15 @@ export const EasterEggToast: React.FC<EasterEggToastProps> = ({ message, onClose
         <p className="flex-1 text-[12.5px] font-medium leading-snug text-[#3B2F2A]">
           {message}
         </p>
+        {actionLabel && onAction && (
+          <button
+            type="button"
+            onClick={onAction}
+            className="shrink-0 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-1 text-[11.5px] font-bold text-[#C65B32] active:scale-95"
+          >
+            {actionLabel}
+          </button>
+        )}
         <button
           type="button"
           onClick={onClose}
