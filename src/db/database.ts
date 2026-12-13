@@ -3,6 +3,7 @@ import type {
   AppSettings,
   BackupStagingBatch,
   CloudSession,
+  EntryDraftRecord,
   NoodleEntry,
   PublicContribution,
   ShopPrefRecord,
@@ -117,6 +118,7 @@ class MenNoteDatabase extends Dexie {
   syncOps!: Table<SyncV2Op, string>;
   conflicts!: Table<SyncConflictItem, string>;
   drafts!: Table<DraftRecord, string>;
+  entryDrafts!: Table<EntryDraftRecord, string>;
   stagingBatches!: Table<BackupStagingBatch, string>;
   shopPrefs!: Table<ShopPrefRecord, string>;
   meta!: Table<MetaRecord, string>;
@@ -303,6 +305,43 @@ class MenNoteDatabase extends Dexie {
               wish.linkStatus = wish.linkedEntryId ? 'linked' : 'none';
             }
           });
+      });
+    this.version(6)
+      .stores({
+        entries: 'id, eatenAt, category, overallScore, revisit, poiId, createdAt, updatedAt',
+        wishes: 'id, visited, poiId, createdAt, updatedAt',
+        spaceEntries:
+          'storageKey, spaceId, id, [spaceId+id], [spaceId+eatenAt], [spaceId+trashedAt], createdAt, updatedAt',
+        spaceWishes:
+          'storageKey, spaceId, id, [spaceId+id], [spaceId+visited], [spaceId+trashedAt], createdAt, updatedAt',
+        contributions: 'storageKey, spaceId, entryId, poiId, revokedAt',
+        syncOps: 'opId, spaceId, entityType, entityId, createdAt',
+        conflicts: 'id, spaceId, entityType, entityId, createdAt',
+        drafts: 'spaceId',
+        entryDrafts: 'storageKey, spaceId, sourceKey, updatedAt',
+        stagingBatches: 'id, spaceId, createdAt',
+        shopPrefs: 'storageKey, spaceId, shopKey',
+        meta: 'key',
+      })
+      .upgrade(async (tx) => {
+        const legacyDrafts = (await tx.table('drafts').toArray()) as DraftRecord[];
+        const entryDraftsTable = tx.table('entryDrafts');
+        for (const rec of legacyDrafts) {
+          if (!rec?.spaceId || !rec.draft) continue;
+          const storageKey = makeStorageKey(rec.spaceId, 'manual');
+          const exists = await entryDraftsTable.get(storageKey);
+          if (!exists) {
+            await entryDraftsTable.put({
+              storageKey,
+              draftId: `draft-migrated-${rec.updatedAt || Date.now()}`,
+              spaceId: rec.spaceId,
+              sourceKey: 'manual',
+              draft: rec.draft,
+              userTouchedFields: Object.keys(rec.draft),
+              updatedAt: rec.updatedAt || Date.now(),
+            } satisfies EntryDraftRecord);
+          }
+        }
       });
   }
 }
@@ -1527,12 +1566,13 @@ export async function getSpaceSummary(spaceId = activeSpaceId): Promise<{
   conflictCount: number;
   hasDraft: boolean;
 }> {
-  const [entries, wishes, ops, conflictCount, draft] = await Promise.all([
+  const [entries, wishes, ops, conflictCount, draft, multiDraftCount] = await Promise.all([
     db.spaceEntries.where('spaceId').equals(spaceId).toArray(),
     db.spaceWishes.where('spaceId').equals(spaceId).toArray(),
     db.syncOps.where('spaceId').equals(spaceId).toArray(),
     db.conflicts.where('spaceId').equals(spaceId).count(),
     db.drafts.get(spaceId),
+    db.entryDrafts.where('spaceId').equals(spaceId).count(),
   ]);
   const realEntries = entries.filter((e) => !e.isSample && !e.deletedAt && !e.trashedAt).length;
   const realWishes = wishes.filter((w) => !w.isSample && !w.deletedAt && !w.trashedAt).length;
@@ -1549,7 +1589,7 @@ export async function getSpaceSummary(spaceId = activeSpaceId): Promise<{
     pendingOps: ops.length,
     pendingRevokes,
     conflictCount,
-    hasDraft: Boolean(draft?.draft),
+    hasDraft: Boolean(draft?.draft) || multiDraftCount > 0,
   };
 }
 
@@ -1564,17 +1604,19 @@ export async function clearSpaceData(spaceId: string): Promise<void> {
       db.syncOps,
       db.conflicts,
       db.drafts,
+      db.entryDrafts,
       db.stagingBatches,
       db.shopPrefs,
       db.meta,
     ],
     async () => {
-      const [eKeys, wKeys, cKeys, oKeys, cfKeys, stKeys, spKeys] = await Promise.all([
+      const [eKeys, wKeys, cKeys, oKeys, cfKeys, edKeys, stKeys, spKeys] = await Promise.all([
         db.spaceEntries.where('spaceId').equals(spaceId).primaryKeys(),
         db.spaceWishes.where('spaceId').equals(spaceId).primaryKeys(),
         db.contributions.where('spaceId').equals(spaceId).primaryKeys(),
         db.syncOps.where('spaceId').equals(spaceId).primaryKeys(),
         db.conflicts.where('spaceId').equals(spaceId).primaryKeys(),
+        db.entryDrafts.where('spaceId').equals(spaceId).primaryKeys(),
         db.stagingBatches.where('spaceId').equals(spaceId).primaryKeys(),
         db.shopPrefs.where('spaceId').equals(spaceId).primaryKeys(),
       ]);
@@ -1584,6 +1626,7 @@ export async function clearSpaceData(spaceId: string): Promise<void> {
         db.contributions.bulkDelete(cKeys),
         db.syncOps.bulkDelete(oKeys),
         db.conflicts.bulkDelete(cfKeys),
+        db.entryDrafts.bulkDelete(edKeys),
         db.stagingBatches.bulkDelete(stKeys),
         db.shopPrefs.bulkDelete(spKeys),
         db.drafts.delete(spaceId),
@@ -1603,13 +1646,15 @@ export async function getGuestMergeCandidates(targetSpaceId: string): Promise<{
   hasDraft: boolean;
 }> {
   const guestSpace = getGuestSpaceId();
-  const [guestEntries, guestWishes, targetEntries, targetWishes, guestDraft] = await Promise.all([
-    db.spaceEntries.where('spaceId').equals(guestSpace).toArray(),
-    db.spaceWishes.where('spaceId').equals(guestSpace).toArray(),
-    db.spaceEntries.where('spaceId').equals(targetSpaceId).toArray(),
-    db.spaceWishes.where('spaceId').equals(targetSpaceId).toArray(),
-    db.drafts.get(guestSpace),
-  ]);
+  const [guestEntries, guestWishes, targetEntries, targetWishes, guestDraft, guestMultiDraftCount] =
+    await Promise.all([
+      db.spaceEntries.where('spaceId').equals(guestSpace).toArray(),
+      db.spaceWishes.where('spaceId').equals(guestSpace).toArray(),
+      db.spaceEntries.where('spaceId').equals(targetSpaceId).toArray(),
+      db.spaceWishes.where('spaceId').equals(targetSpaceId).toArray(),
+      db.drafts.get(guestSpace),
+      db.entryDrafts.where('spaceId').equals(guestSpace).count(),
+    ]);
 
   const migratedEntryIds = new Set(
     targetEntries.map((e) => e.migratedFromGuestId).filter(Boolean) as string[]
@@ -1640,7 +1685,7 @@ export async function getGuestMergeCandidates(targetSpaceId: string): Promise<{
   return {
     entries,
     wishes,
-    hasDraft: Boolean(guestDraft?.draft),
+    hasDraft: Boolean(guestDraft?.draft) || guestMultiDraftCount > 0,
   };
 }
 
@@ -1654,15 +1699,17 @@ export async function mergeGuestItemsIntoAccount(
 
   return db.transaction(
     'rw',
-    [db.spaceEntries, db.spaceWishes, db.syncOps, db.drafts],
+    [db.spaceEntries, db.spaceWishes, db.syncOps, db.drafts, db.entryDrafts],
     async () => {
-      const [guestEntries, guestWishes, targetEntries, targetWishes, guestDraft] = await Promise.all([
-        db.spaceEntries.where('spaceId').equals(guestSpace).toArray(),
-        db.spaceWishes.where('spaceId').equals(guestSpace).toArray(),
-        db.spaceEntries.where('spaceId').equals(targetSpaceId).toArray(),
-        db.spaceWishes.where('spaceId').equals(targetSpaceId).toArray(),
-        db.drafts.get(guestSpace),
-      ]);
+      const [guestEntries, guestWishes, targetEntries, targetWishes, guestDraft, guestMultiDrafts] =
+        await Promise.all([
+          db.spaceEntries.where('spaceId').equals(guestSpace).toArray(),
+          db.spaceWishes.where('spaceId').equals(guestSpace).toArray(),
+          db.spaceEntries.where('spaceId').equals(targetSpaceId).toArray(),
+          db.spaceWishes.where('spaceId').equals(targetSpaceId).toArray(),
+          db.drafts.get(guestSpace),
+          db.entryDrafts.where('spaceId').equals(guestSpace).toArray(),
+        ]);
 
       const alreadyMigratedE = new Set(
         targetEntries.map((e) => e.migratedFromGuestId || e.id)
@@ -1743,6 +1790,17 @@ export async function mergeGuestItemsIntoAccount(
           draft: guestDraft.draft,
           updatedAt: now,
         });
+        mergedDraft = true;
+      }
+      if (selection.includeDraft && guestMultiDrafts.length > 0) {
+        for (const rec of guestMultiDrafts) {
+          await db.entryDrafts.put({
+            ...rec,
+            storageKey: makeStorageKey(targetSpaceId, rec.sourceKey),
+            spaceId: targetSpaceId,
+            updatedAt: now,
+          });
+        }
         mergedDraft = true;
       }
 
@@ -1840,6 +1898,92 @@ export async function saveDraft(
 export async function loadDraft(spaceId = activeSpaceId): Promise<Partial<NoodleEntry> | null> {
   const rec = await db.drafts.get(spaceId);
   return rec?.draft ?? null;
+}
+
+// --- v3.6 F4 Multi-source keyed drafts (AC19) ---
+export function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string; inner?: { name?: string; message?: string } };
+  const names = [e.name, e.inner?.name].filter(Boolean) as string[];
+  if (
+    names.some(
+      (n) =>
+        n === 'QuotaExceededError' ||
+        n === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        n === 'QuotaExceeded'
+    )
+  ) {
+    return true;
+  }
+  const msg = `${e.message || ''} ${e.inner?.message || ''}`.toLowerCase();
+  return msg.includes('quota') && (msg.includes('exceed') || msg.includes('full'));
+}
+
+export async function saveEntryDraft(
+  sourceKey: string,
+  payload: {
+    draft: Partial<NoodleEntry>;
+    userTouchedFields?: string[];
+    selectedWishId?: string;
+    sourceLabel?: string;
+    photoDates?: Array<{ date: string; time?: string } | null>;
+  },
+  spaceId = activeSpaceId
+): Promise<{ saved: boolean; quotaExceeded?: boolean; record?: EntryDraftRecord }> {
+  const normalizedKey = (sourceKey || 'manual').trim() || 'manual';
+  const storageKey = makeStorageKey(spaceId, normalizedKey);
+  const existing = await db.entryDrafts.get(storageKey).catch(() => undefined);
+  const record: EntryDraftRecord = {
+    storageKey,
+    draftId: existing?.draftId || `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    spaceId,
+    sourceKey: normalizedKey,
+    sourceLabel: payload.sourceLabel ?? existing?.sourceLabel,
+    draft: payload.draft,
+    userTouchedFields: Array.from(new Set(payload.userTouchedFields ?? [])),
+    selectedWishId: payload.selectedWishId,
+    photoDates: payload.photoDates,
+    updatedAt: Date.now(),
+  };
+
+  try {
+    await db.entryDrafts.put(record);
+    return { saved: true, record };
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      return { saved: false, quotaExceeded: true };
+    }
+    throw err;
+  }
+}
+
+export async function loadEntryDraft(
+  sourceKey: string,
+  spaceId = activeSpaceId
+): Promise<EntryDraftRecord | null> {
+  const normalizedKey = (sourceKey || 'manual').trim() || 'manual';
+  const storageKey = makeStorageKey(spaceId, normalizedKey);
+  const rec = await db.entryDrafts.get(storageKey);
+  return rec ?? null;
+}
+
+export async function deleteEntryDraft(
+  sourceKey: string,
+  spaceId = activeSpaceId
+): Promise<void> {
+  const normalizedKey = (sourceKey || 'manual').trim() || 'manual';
+  const storageKey = makeStorageKey(spaceId, normalizedKey);
+  await db.entryDrafts.delete(storageKey);
+  if (normalizedKey === 'manual') {
+    await db.drafts.delete(spaceId).catch(() => undefined);
+  }
+}
+
+export async function listSpaceEntryDrafts(
+  spaceId = activeSpaceId
+): Promise<EntryDraftRecord[]> {
+  const list = await db.entryDrafts.where('spaceId').equals(spaceId).toArray();
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

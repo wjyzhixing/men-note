@@ -78,6 +78,10 @@ export function initV34SchemaNode(
   ensureColumn('entries', 'next_order_reminder', 'TEXT');
   ensureColumn('entries', 'reminder_scope', 'TEXT');
   ensureColumn('entries', 'custom_shop_key', 'TEXT');
+  ensureColumn('entries', 'noodle_origin', 'TEXT');
+  ensureColumn('entries', 'noodle_style', 'TEXT');
+  ensureColumn('entries', 'explicit_score', 'INTEGER');
+  ensureColumn('entries', 'explicit_category', 'INTEGER');
 
   ensureColumn('wishes', 'server_version', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('wishes', 'change_seq', 'INTEGER NOT NULL DEFAULT 0');
@@ -454,6 +458,12 @@ export function rowToEntryNode(r: Record<string, unknown>) {
     reminderScope:
       r.reminder_scope === 'shop' || r.reminder_scope === 'dish' ? r.reminder_scope : undefined,
     customShopKey: r.custom_shop_key ? String(r.custom_shop_key) : undefined,
+    noodleOrigin: r.noodle_origin ? String(r.noodle_origin) : undefined,
+    noodleStyle: r.noodle_style ? String(r.noodle_style) : undefined,
+    explicitScore:
+      r.explicit_score === 1 ? true : r.explicit_score === 0 ? false : undefined,
+    explicitCategory:
+      r.explicit_category === 1 ? true : r.explicit_category === 0 ? false : undefined,
     isPublicReview: Number(r.is_public_review ?? 0) === 1,
     serverVersion: Number(r.server_version ?? 1),
     changeSeq: Number(r.change_seq ?? 0),
@@ -653,9 +663,10 @@ export function processSyncV2Node(
             price, eaten_at, weather, companion, note, photos_json,
             use_film_filter, poi_id, shop_address, shop_lat, shop_lng,
             shop_city, eaten_time, portion_size, next_order_reminder, reminder_scope, custom_shop_key,
+            noodle_origin, noodle_style, explicit_score, explicit_category,
             is_public_review, server_version, change_seq, trashed_at, purge_after,
             created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             noodle_name = excluded.noodle_name, shop_name = excluded.shop_name,
             is_homemade = excluded.is_homemade, category = excluded.category,
@@ -668,6 +679,8 @@ export function processSyncV2Node(
             shop_city = excluded.shop_city, eaten_time = excluded.eaten_time,
             portion_size = excluded.portion_size, next_order_reminder = excluded.next_order_reminder,
             reminder_scope = excluded.reminder_scope, custom_shop_key = excluded.custom_shop_key,
+            noodle_origin = excluded.noodle_origin, noodle_style = excluded.noodle_style,
+            explicit_score = excluded.explicit_score, explicit_category = excluded.explicit_category,
             server_version = excluded.server_version, change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at, purge_after = excluded.purge_after,
             updated_at = excluded.updated_at, deleted_at = NULL`
@@ -700,6 +713,10 @@ export function processSyncV2Node(
           item.nextOrderReminder ? String(item.nextOrderReminder) : null,
           item.reminderScope ? String(item.reminderScope) : null,
           item.customShopKey ? String(item.customShopKey) : null,
+          item.noodleOrigin ? String(item.noodleOrigin) : null,
+          item.noodleStyle ? String(item.noodleStyle) : null,
+          typeof item.explicitScore === 'boolean' ? (item.explicitScore ? 1 : 0) : null,
+          typeof item.explicitCategory === 'boolean' ? (item.explicitCategory ? 1 : 0) : null,
           nextVer,
           seq,
           typeof item.trashedAt === 'number' ? item.trashedAt : null,

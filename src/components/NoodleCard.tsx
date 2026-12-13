@@ -76,7 +76,7 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
             {entry.noodleName}
           </h3>
           <div className="mt-1 flex items-center justify-between gap-1 text-[11px] text-[#8C7C72]">
-            <span className="truncate">{entry.shopName}</span>
+            <span className="truncate">{entry.shopName.trim() || (entry.isHomemade ? '自家小厨房' : '未标记门店')}</span>
             <span className="shrink-0 font-mono-receipt text-[10px] opacity-80">
               {entry.eatenAt.slice(5)}
             </span>
@@ -174,7 +174,7 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
             <div className="mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-1 text-xs text-[#8C7C72]">
               <span className="inline-flex items-center gap-1 truncate max-w-[190px]">
                 {entry.isHomemade ? <Home size={12} className="text-[#E47D55] shrink-0" /> : <MapPin size={12} className="text-[#E47D55] shrink-0" />}
-                <span className="truncate">{entry.shopName}</span>
+                <span className="truncate">{entry.shopName.trim() || (entry.isHomemade ? '自家小厨房' : '未标记门店')}</span>
               </span>
               {typeof entry.price === 'number' && entry.price > 0 && (
                 <span className="font-mono-receipt text-[11px] text-[#8C7C72]">¥{entry.price}</span>

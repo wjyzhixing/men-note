@@ -60,6 +60,11 @@ export interface NoodleEntry {
   nextOrderReminder?: string; // strictly private; never synced to public contributions
   reminderScope?: 'shop' | 'dish';
   customShopKey?: string;
+  /** v3.6 F4 noodle origin/style metadata & explicit user-selection markers */
+  noodleOrigin?: string;
+  noodleStyle?: string;
+  explicitScore?: boolean;
+  explicitCategory?: boolean;
   /** Legacy v2-v3.2 flag; v3.4 uses separate PublicContribution records */
   isPublicReview?: boolean;
   /** Flagged on v3->v4 upgrade so user can review previously auto-shared entries */
@@ -292,6 +297,92 @@ export interface WishDraftPrefill {
   refOpenTime?: string;
   infoUpdatedAt?: number;
 }
+
+export interface EntryDraftRecord {
+  storageKey: string; // `${spaceId}::${sourceKey}`
+  draftId: string;
+  spaceId: string;
+  sourceKey: string; // 'manual' | 'wish:<id>' | 'repeat:<id>' | 'shop:<key>'
+  sourceLabel?: string;
+  draft: Partial<NoodleEntry>;
+  userTouchedFields: string[];
+  selectedWishId?: string;
+  photoDates?: Array<{ date: string; time?: string } | null>;
+  updatedAt: number;
+}
+
+export type VisionRecognizeStatus = 'ok' | 'no_noodle' | 'multi_bowl' | 'partial';
+
+export type VisionRecognizeErrorCode =
+  | 'VISION_DISABLED'
+  | 'UNSUPPORTED_FORMAT'
+  | 'IMAGE_TOO_LARGE'
+  | 'QUOTA_EXCEEDED'
+  | 'CONCURRENT_LIMIT'
+  | 'TIMEOUT'
+  | 'UPSTREAM_ERROR';
+
+export interface VisionRecognizeResult {
+  requestId: string;
+  status: VisionRecognizeStatus;
+  suggestedNoodleName?: string;
+  category?: NoodleCategory;
+  noodleOrigin?: string;
+  noodleStyle?: string;
+  visibleToppings: string[];
+  evidence: string;
+  uncertainties: string[];
+  provider: 'primary_vision' | 'workers_ai_vision' | 'fallback';
+  modelName: string;
+  notice: string;
+}
+
+export interface NotePolishResponse {
+  original: string;
+  polished: string;
+  provider: 'primary' | 'workers_ai' | 'local';
+  notice: string;
+}
+
+export interface ServerHealthCapabilities {
+  protocolVersion: string;
+  capabilities: {
+    syncV2?: boolean;
+    contributions?: boolean;
+    trash?: boolean;
+    strictAi?: boolean;
+    footprints?: boolean;
+    smartWish?: boolean;
+    shopArchive?: boolean;
+    quickEntry?: boolean;
+    visionRecognize?: boolean;
+    notePolish?: boolean;
+  };
+  aiEnabled?: boolean;
+  mapEnabled?: boolean;
+}
+
+export const NOODLE_ORIGIN_PRESETS: string[] = [
+  '日式拉面系',
+  '苏式 / 江南面',
+  '西北面食',
+  '川渝小面',
+  '意式意面',
+  '广式 / 米线粉',
+  '韩式 / 东南亚',
+  '家常手做',
+];
+
+export const NOODLE_STYLE_PRESETS: string[] = [
+  '清汤鲜香',
+  '浓汤豚骨',
+  '红油麻辣',
+  '葱油干拌',
+  '浓郁浇头',
+  '酸辣开胃',
+  '冷面 / 蘸面',
+  '番茄 / 奶油',
+];
 
 export type AiConstraintKind =
   | 'no_spicy'

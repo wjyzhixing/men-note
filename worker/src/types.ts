@@ -16,6 +16,10 @@ export interface WorkerBindings {
   AI_BASE_URL?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;
+  VISION_ENABLED?: string;
+  VISION_BASE_URL?: string;
+  VISION_API_KEY?: string;
+  VISION_MODEL?: string;
 }
 
 export interface AuthUser {
@@ -58,6 +62,10 @@ export interface SyncEntryPayload {
   nextOrderReminder?: string;
   reminderScope?: 'shop' | 'dish';
   customShopKey?: string;
+  noodleOrigin?: string;
+  noodleStyle?: string;
+  explicitScore?: boolean;
+  explicitCategory?: boolean;
   isPublicReview?: boolean;
   serverVersion?: number;
   changeSeq?: number;

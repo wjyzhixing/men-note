@@ -47,6 +47,104 @@ export async function compressImageFile(
   }
 }
 
+export interface NormalizedCropRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  width: number; // 0..1
+  height: number; // 0..1
+}
+
+export interface SanitizedVisionCopy {
+  dataUrl: string;
+  width: number;
+  height: number;
+  byteSize: number;
+  mimeType: 'image/jpeg';
+}
+
+export const MAX_VISION_IMAGE_BYTES = 2.5 * 1024 * 1024; // 2.5 MB per PRD §6.3
+
+export function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return 0;
+  const b64 = dataUrl.slice(commaIdx + 1);
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+/**
+ * Produces a single sanitized, orientation-normalized, EXIF/GPS-stripped JPEG copy
+ * (<= 1200px longest side, <= 2.5MB) for opt-in AI vision recognition (PRD §6.2 & AC18).
+ */
+export async function prepareSanitizedVisionCopy(
+  src: string,
+  crop?: NormalizedCropRect | null,
+  maxDimension = 1200
+): Promise<SanitizedVisionCopy> {
+  const img = await loadImage(src);
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  if (!natW || !natH) {
+    throw new Error('无法读取该照片尺寸，请换一张图片重试');
+  }
+
+  const sx = crop ? Math.max(0, Math.min(natW - 1, Math.round(crop.x * natW))) : 0;
+  const sy = crop ? Math.max(0, Math.min(natH - 1, Math.round(crop.y * natH))) : 0;
+  const sw = crop
+    ? Math.max(32, Math.min(natW - sx, Math.round(crop.width * natW)))
+    : natW;
+  const sh = crop
+    ? Math.max(32, Math.min(natH - sy, Math.round(crop.height * natH)))
+    : natH;
+
+  let outW = sw;
+  let outH = sh;
+  if (outW > maxDimension || outH > maxDimension) {
+    if (outW >= outH) {
+      outH = Math.max(1, Math.round((outH * maxDimension) / outW));
+      outW = maxDimension;
+    } else {
+      outW = Math.max(1, Math.round((outW * maxDimension) / outH));
+      outH = maxDimension;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('无法初始化图像处理画布');
+  }
+
+  ctx.fillStyle = '#FAF6F0';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+
+  // Canvas JPEG encoding automatically strips ALL EXIF/GPS/camera metadata
+  let quality = 0.82;
+  let dataUrl = canvas.toDataURL('image/jpeg', quality);
+  let byteSize = estimateDataUrlBytes(dataUrl);
+
+  while (byteSize > MAX_VISION_IMAGE_BYTES && quality > 0.5) {
+    quality -= 0.1;
+    dataUrl = canvas.toDataURL('image/jpeg', quality);
+    byteSize = estimateDataUrlBytes(dataUrl);
+  }
+
+  if (byteSize > MAX_VISION_IMAGE_BYTES) {
+    throw new Error('处理后的图片仍超过 2.5MB 上限，请裁剪或换一张照片试试');
+  }
+
+  return {
+    dataUrl,
+    width: outW,
+    height: outH,
+    byteSize,
+    mimeType: 'image/jpeg',
+  };
+}
+
 export function dataUrlToBlob(dataUrl: string): Blob {
   const [meta, content] = dataUrl.split(',');
   const mimeMatch = meta.match(/:(.*?);/);

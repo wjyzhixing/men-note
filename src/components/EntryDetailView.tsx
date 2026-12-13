@@ -243,7 +243,10 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                     {entry.noodleName}
                   </h1>
                   <div className="mt-1.5 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-[#8C7C72]">
-                    {!entry.isHomemade && !entry.isSample && onOpenShopArchive ? (
+                    {!entry.isHomemade &&
+                    !entry.isSample &&
+                    entry.shopName.trim() !== '' &&
+                    onOpenShopArchive ? (
                       <button
                         type="button"
                         onClick={() => onOpenShopArchive(entry)}
@@ -263,9 +266,9 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                         {entry.isHomemade ? (
                           <Home size={13} className="text-[#E47D55]" />
                         ) : (
-                          <MapPin size={13} className="text-[#E47D55]" />
+                          <MapPin size={13} className="text-[#8C7C72]" />
                         )}
-                        {entry.shopName}
+                        {entry.shopName.trim() || (entry.isHomemade ? '自家小厨房' : '未标记门店')}
                       </span>
                     )}
                     {typeof entry.price === 'number' && entry.price >= 0 && (
@@ -290,7 +293,21 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                       {revisit.label}
                     </span>
                   </div>
-                  {!entry.isHomemade && (
+                  {(entry.noodleOrigin || entry.noodleStyle) && (
+                    <div className="mt-1.5 flex items-center flex-wrap gap-1.5 text-[11px]">
+                      {entry.noodleOrigin && (
+                        <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-0.5 text-[#6B5B53]">
+                          {entry.noodleOrigin}
+                        </span>
+                      )}
+                      {entry.noodleStyle && (
+                        <span className="rounded-full bg-[#FAF6F0] border border-[#EAE0D2] px-2.5 py-0.5 text-[#6B5B53]">
+                          {entry.noodleStyle}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {!entry.isHomemade && entry.shopName.trim() !== '' && (
                     <div className="mt-2 flex items-center flex-wrap gap-1.5 text-[11px]">
                       {entry.shopAddress && (
                         <span className="text-[#8C7C72] w-full truncate">

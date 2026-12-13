@@ -9,6 +9,14 @@ import {
 import { runAiRecommendWorkflow } from './ai/workflow';
 import type { AiRecommendRequest, AiSseEvent } from './ai/types';
 import {
+  handleNotePolish,
+  handleVisionRecognize,
+  isNotePolishEnabled,
+  isVisionServiceEnabled,
+  type NotePolishPayload,
+  type VisionRecognizePayload,
+} from './ai/vision';
+import {
   aggregatePlaceStatsFromD1,
   maskNickname,
   matchAmapPoi,
@@ -69,7 +77,7 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-worker',
-    protocolVersion: '3.5',
+    protocolVersion: '3.6',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -78,6 +86,9 @@ app.get('/api/health', (c) => {
       footprints: true,
       smartWish: true,
       shopArchive: true,
+      quickEntry: true,
+      visionRecognize: isVisionServiceEnabled(c.env),
+      notePolish: isNotePolishEnabled(c.env),
     },
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
@@ -561,6 +572,25 @@ app.post('/api/ai/recommend', async (c) => {
       'Access-Control-Allow-Origin': '*',
     },
   });
+});
+
+// --- v3.6 F4 Opt-in Single-Photo Vision Recognition (zero persistence, magic-byte checked) ---
+app.post('/api/ai/vision-recognize', async (c) => {
+  const body = await c.req.json<VisionRecognizePayload>().catch(() => null);
+  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(
+    () => null
+  );
+  const callerIp = c.req.header('CF-Connecting-IP') || 'anon';
+  const callerKey = resolvedAuth ? `u:${resolvedAuth.user.id}` : `ip:${callerIp}`;
+  const res = await handleVisionRecognize(c.env, callerKey, Boolean(resolvedAuth), body);
+  return c.json(res.body, res.status as 200 | 400 | 413 | 429 | 502 | 503 | 504);
+});
+
+// --- v3.6 F4 Opt-in Private Note Polishing (polishes user's own text only, zero fabrication) ---
+app.post('/api/ai/polish-note', async (c) => {
+  const body = await c.req.json<NotePolishPayload>().catch(() => null);
+  const res = await handleNotePolish(c.env, body);
+  return c.json(res.body, res.status as 200 | 400);
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {

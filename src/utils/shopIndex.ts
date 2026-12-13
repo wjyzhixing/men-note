@@ -73,8 +73,10 @@ export function resolveEntryShopKey(entry: NoodleEntry): string | null {
   if (entry.isHomemade) return null;
   if (entry.customShopKey?.trim()) return entry.customShopKey.trim();
   if (entry.poiId?.trim()) return `poi:${entry.poiId.trim()}`;
-  const city = extractCityLabel(entry.shopCity, entry.shopAddress);
   const name = normalizeText(entry.shopName);
+  // v3.6 §6.1: Untagged shop (blank or placeholder) is NOT turned into a fake branch!
+  if (!name || name === '未标记门店' || name === '街头偶遇的面馆') return null;
+  const city = extractCityLabel(entry.shopCity, entry.shopAddress);
   const addr = normalizeText(entry.shopAddress);
   return `manual:${city}::${name}::${addr}`;
 }

@@ -20,6 +20,11 @@ import {
   type NodeSyncV2Op,
   type PublicContributionScope,
 } from './v34.js';
+import {
+  handleNotePolishNode,
+  handleVisionRecognizeNode,
+  isVisionEnabledNode,
+} from './v36.js';
 
 interface AuthUser {
   id: string;
@@ -191,6 +196,15 @@ const AMAP_JS_SECURITY_CODE = process.env.AMAP_JS_SECURITY_CODE || '';
 const AI_BASE_URL = process.env.AI_BASE_URL || '';
 const AI_API_KEY = process.env.AI_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'deepseek-v4.1-flash';
+const VISION_CONFIG = {
+  VISION_ENABLED: process.env.VISION_ENABLED,
+  VISION_BASE_URL: process.env.VISION_BASE_URL,
+  VISION_API_KEY: process.env.VISION_API_KEY,
+  VISION_MODEL: process.env.VISION_MODEL,
+  AI_BASE_URL,
+  AI_API_KEY,
+  AI_MODEL,
+};
 const LBS_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
 
 function outOfChinaNode(lat: number, lng: number): boolean {
@@ -560,7 +574,7 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-node',
-    protocolVersion: '3.5',
+    protocolVersion: '3.6',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -569,6 +583,9 @@ app.get('/api/health', (c) => {
       footprints: true,
       smartWish: true,
       shopArchive: true,
+      quickEntry: true,
+      visionRecognize: isVisionEnabledNode(VISION_CONFIG),
+      notePolish: Boolean(AI_BASE_URL && AI_API_KEY),
     },
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
@@ -1704,6 +1721,24 @@ app.post('/api/ai/recommend', async (c) => {
       Connection: 'keep-alive',
     },
   });
+});
+
+// v3.6 F4 Opt-in Single-Photo Vision Recognition (Node parity)
+app.post('/api/ai/vision-recognize', async (c) => {
+  const body = await c.req.json<{ imageDataUrl?: string; requestId?: string }>().catch(() => null);
+  const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+  const callerKey = currentUser ? `u:${currentUser.id}` : `ip:${c.req.header('x-forwarded-for') || 'local'}`;
+  const res = await handleVisionRecognizeNode(VISION_CONFIG, callerKey, Boolean(currentUser), body);
+  return c.json(res.body, res.status as 200 | 400 | 413 | 429 | 502 | 503 | 504);
+});
+
+// v3.6 F4 Opt-in Private Note Polishing (Node parity)
+app.post('/api/ai/polish-note', async (c) => {
+  const body = await c.req
+    .json<{ text?: string; noodleName?: string; tags?: string[]; tone?: 'warm' | 'concise' }>()
+    .catch(() => null);
+  const res = await handleNotePolishNode(VISION_CONFIG, body);
+  return c.json(res.body, res.status as 200 | 400);
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {

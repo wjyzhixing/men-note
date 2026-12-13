@@ -26,6 +26,7 @@ import {
   getGuestMergeCandidates,
   getGuestSpaceId,
   getMetaFlag,
+  getSessionGen,
   getSettings,
   getSpaceConflicts,
   getSpaceContributions,
@@ -55,6 +56,7 @@ import {
   updateSettings,
 } from './db/database';
 import { createSeedEntries, createSeedWishes } from './db/seedData';
+import { apiServerHealth } from './services/api';
 import { abortActiveSync, runCloudSync } from './services/sync';
 import { revokeAllAuthMediaUrls, setAuthMediaContext } from './utils/authMedia';
 import { shouldShowIosInstallPrompt } from './utils/ios';
@@ -67,7 +69,7 @@ import {
 } from './utils/shopIndex';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { IosInstallBanner } from './components/IosInstallBanner';
-import { EasterEggToast } from './components/EasterEggToast';
+import { EasterEggToast, type ToastActionItem } from './components/EasterEggToast';
 import type { EntryFormPrefill } from './components/EntryFormSheet';
 import { JournalHome } from './pages/JournalHome';
 
@@ -124,6 +126,7 @@ interface ToastState {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  actions?: ToastActionItem[];
 }
 
 export const App: React.FC = () => {
@@ -145,10 +148,16 @@ export const App: React.FC = () => {
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
 
-  // Overlays & v3.4 Modals
+  // Overlays & v3.4/v3.6 Modals
   const [formOpen, setFormOpen] = useState(false);
+  const [formExpandDetails, setFormExpandDetails] = useState(false);
   const [editingEntry, setEditingEntry] = useState<NoodleEntry | null>(null);
   const [formPrefill, setFormPrefill] = useState<EntryFormPrefill | null>(null);
+  const [serverCapabilities, setServerCapabilities] = useState<{
+    visionRecognize: boolean;
+    notePolish: boolean;
+  }>({ visionRecognize: true, notePolish: true });
+  const [spaceGenTick, setSpaceGenTick] = useState(() => getSessionGen());
   const [selectedEntry, setSelectedEntry] = useState<NoodleEntry | null>(null);
   const [posterEntry, setPosterEntry] = useState<NoodleEntry | null>(null);
   const [publishEntry, setPublishEntry] = useState<NoodleEntry | null>(null);
@@ -184,15 +193,24 @@ export const App: React.FC = () => {
   const syncTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback(
-    (msg: string, opts?: { actionLabel?: string; onAction?: () => void }) => {
-      setToast({ message: msg, actionLabel: opts?.actionLabel, onAction: opts?.onAction });
+    (
+      msg: string,
+      opts?: { actionLabel?: string; onAction?: () => void; actions?: ToastActionItem[] }
+    ) => {
+      setToast({
+        message: msg,
+        actionLabel: opts?.actionLabel,
+        onAction: opts?.onAction,
+        actions: opts?.actions,
+      });
     },
     []
   );
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), toast.actionLabel ? 6000 : 4200);
+    const duration = toast.actions?.length ? 7500 : toast.actionLabel ? 6000 : 4200;
+    const timer = window.setTimeout(() => setToast(null), duration);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -382,6 +400,15 @@ export const App: React.FC = () => {
         if (loadedSession && !loadedSession.sessionLocked && loadedSession.token) {
           triggerSync({ silent: true }).catch(() => undefined);
         }
+        apiServerHealth()
+          .then((h) => {
+            if (!mounted) return;
+            setServerCapabilities({
+              visionRecognize: h.capabilities?.visionRecognize ?? true,
+              notePolish: h.capabilities?.notePolish ?? true,
+            });
+          })
+          .catch(() => undefined);
       }
     })();
 
@@ -405,6 +432,7 @@ export const App: React.FC = () => {
       setSelectedEntry(null);
       setFormOpen(false);
       setPublishEntry(null);
+      setSpaceGenTick(getSessionGen());
       await reloadData(null);
     });
   }, [reloadData]);
@@ -442,6 +470,7 @@ export const App: React.FC = () => {
   const handleOpenNewEntry = () => {
     setEditingEntry(null);
     setFormPrefill(null);
+    setFormExpandDetails(false);
     setFormOpen(true);
   };
 
@@ -455,11 +484,43 @@ export const App: React.FC = () => {
       setSelectedEntry(saved);
     }
 
-    if (isCreate && settings.enableEasterEgg) {
-      const msg =
-        EASTER_EGG_MESSAGES[Math.floor(Math.random() * EASTER_EGG_MESSAGES.length)];
-      showToast(linkedWishId ? `${msg}（已关联拔草心愿）` : msg);
-    } else if (!isCreate) {
+    if (isCreate) {
+      const easterMsg = settings.enableEasterEgg
+        ? EASTER_EGG_MESSAGES[Math.floor(Math.random() * EASTER_EGG_MESSAGES.length)]
+        : '';
+      const baseText = linkedWishId
+        ? `已收进手账（已拔草心愿）${easterMsg ? ` · ${easterMsg}` : ''}`
+        : `已收进手账${easterMsg ? ` · ${easterMsg}` : ''}`;
+      showToast(baseText, {
+        actions: [
+          {
+            label: '查看',
+            primary: true,
+            onClick: () => {
+              setToast(null);
+              setSelectedEntry(saved);
+            },
+          },
+          {
+            label: '补两句',
+            onClick: () => {
+              setToast(null);
+              setEditingEntry(saved);
+              setFormPrefill(null);
+              setFormExpandDetails(true);
+              setFormOpen(true);
+            },
+          },
+          {
+            label: '做海报',
+            onClick: () => {
+              setToast(null);
+              setPosterEntry(saved);
+            },
+          },
+        ],
+      });
+    } else {
       showToast('私人手账修改已保存');
     }
 
@@ -771,6 +832,7 @@ export const App: React.FC = () => {
         message={toast?.message ?? null}
         actionLabel={toast?.actionLabel}
         onAction={toast?.onAction}
+        actions={toast?.actions}
         onClose={() => setToast(null)}
       />
 
@@ -894,10 +956,19 @@ export const App: React.FC = () => {
             )}
             prefill={formPrefill}
             allEntries={entries}
+            allShops={shopIndex.allShops}
             wishes={wishes}
             shopPrefs={shopPrefs}
+            token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
+            visionEnabled={serverCapabilities.visionRecognize}
+            notePolishEnabled={serverCapabilities.notePolish}
+            sessionGen={spaceGenTick}
+            initialExpandDetails={formExpandDetails}
             onDismissReminder={handleDismissReminder}
-            onClose={() => setFormOpen(false)}
+            onClose={() => {
+              setFormOpen(false);
+              setFormExpandDetails(false);
+            }}
             onSave={handleSaveEntry}
           />
         )}

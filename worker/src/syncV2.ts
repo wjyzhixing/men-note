@@ -38,6 +38,10 @@ interface EntryDbRow {
   next_order_reminder: string | null;
   reminder_scope: string | null;
   custom_shop_key: string | null;
+  noodle_origin: string | null;
+  noodle_style: string | null;
+  explicit_score: number | null;
+  explicit_category: number | null;
   is_public_review: number | null;
   server_version: number | null;
   change_seq: number | null;
@@ -161,6 +165,12 @@ export function rowToEntryPayload(r: EntryDbRow): SyncEntryPayload {
     reminderScope:
       r.reminder_scope === 'shop' || r.reminder_scope === 'dish' ? r.reminder_scope : undefined,
     customShopKey: r.custom_shop_key ?? undefined,
+    noodleOrigin: r.noodle_origin ?? undefined,
+    noodleStyle: r.noodle_style ?? undefined,
+    explicitScore:
+      r.explicit_score === 1 ? true : r.explicit_score === 0 ? false : undefined,
+    explicitCategory:
+      r.explicit_category === 1 ? true : r.explicit_category === 0 ? false : undefined,
     isPublicReview: r.is_public_review === 1,
     serverVersion: r.server_version ?? 1,
     changeSeq: r.change_seq ?? 0,
@@ -421,9 +431,10 @@ export async function processSyncV2(
             price, eaten_at, weather, companion, note, photos_json,
             use_film_filter, poi_id, shop_address, shop_lat, shop_lng,
             shop_city, eaten_time, portion_size, next_order_reminder, reminder_scope, custom_shop_key,
+            noodle_origin, noodle_style, explicit_score, explicit_category,
             is_public_review, server_version, change_seq, trashed_at, purge_after,
             created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             noodle_name = excluded.noodle_name,
             shop_name = excluded.shop_name,
@@ -451,6 +462,10 @@ export async function processSyncV2(
             next_order_reminder = excluded.next_order_reminder,
             reminder_scope = excluded.reminder_scope,
             custom_shop_key = excluded.custom_shop_key,
+            noodle_origin = excluded.noodle_origin,
+            noodle_style = excluded.noodle_style,
+            explicit_score = excluded.explicit_score,
+            explicit_category = excluded.explicit_category,
             server_version = excluded.server_version,
             change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at,
@@ -487,6 +502,10 @@ export async function processSyncV2(
             item.nextOrderReminder ?? null,
             item.reminderScope ?? null,
             item.customShopKey ?? null,
+            item.noodleOrigin ?? null,
+            item.noodleStyle ?? null,
+            typeof item.explicitScore === 'boolean' ? (item.explicitScore ? 1 : 0) : null,
+            typeof item.explicitCategory === 'boolean' ? (item.explicitCategory ? 1 : 0) : null,
             nextVer,
             seq,
             item.trashedAt ?? null,

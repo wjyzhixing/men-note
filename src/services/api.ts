@@ -6,13 +6,16 @@ import type {
   MapClientConfig,
   NearbyPlace,
   NoodleEntry,
+  NotePolishResponse,
   PlaceReviewsResponse,
   PlaceRouteResponse,
   PublicContribution,
   PublicContributionScope,
   ResolvedLocation,
   RouteMode,
+  ServerHealthCapabilities,
   SyncV2Op,
+  VisionRecognizeResult,
   WishItem,
 } from '../types/noodle';
 
@@ -28,9 +31,11 @@ export function resolveApiUrl(path: string): string {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -53,7 +58,13 @@ async function apiRequest<T>(
       ...options,
       headers,
     });
-  } catch {
+  } catch (err) {
+    if (
+      (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError')
+    ) {
+      throw err;
+    }
     throw new ApiError('无法连接云端服务器，请检查网络或确认后端已启动', 0);
   }
 
@@ -63,7 +74,11 @@ async function apiRequest<T>(
       typeof (data as { error?: string }).error === 'string'
         ? (data as { error: string }).error
         : `请求失败 (${res.status})`;
-    throw new ApiError(msg, res.status);
+    const code =
+      typeof (data as { code?: string }).code === 'string'
+        ? (data as { code: string }).code
+        : undefined;
+    throw new ApiError(msg, res.status, code);
   }
   return data as T;
 }
@@ -431,4 +446,47 @@ export async function apiPlaceRoute(params: {
   if (ROUTE_CACHE.size > 60) ROUTE_CACHE.clear();
   ROUTE_CACHE.set(key, { ts: Date.now(), data });
   return data;
+}
+
+// --- v3.6 Server Capabilities, Opt-in Vision Recognize & Opt-in Note Polish ---
+export function apiServerHealth(): Promise<ServerHealthCapabilities> {
+  return apiRequest<ServerHealthCapabilities>('/api/health', { method: 'GET' });
+}
+
+export function apiVisionRecognize(
+  payload: { imageDataUrl: string; requestId: string; locale?: string },
+  token?: string,
+  signal?: AbortSignal
+): Promise<VisionRecognizeResult> {
+  return apiRequest<VisionRecognizeResult>(
+    '/api/ai/vision-recognize',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    },
+    token
+  );
+}
+
+export function apiPolishNote(
+  payload: {
+    text: string;
+    noodleName?: string;
+    category?: string;
+    tags?: string[];
+    tone?: 'warm' | 'concise';
+  },
+  token?: string,
+  signal?: AbortSignal
+): Promise<NotePolishResponse> {
+  return apiRequest<NotePolishResponse>(
+    '/api/ai/polish-note',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    },
+    token
+  );
 }
