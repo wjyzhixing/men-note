@@ -571,10 +571,12 @@ app.use(
 );
 
 app.get('/api/health', (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
   return c.json({
     ok: true,
     service: 'men-note-node',
     protocolVersion: '3.6',
+    appVersion: '3.6.1',
     capabilities: {
       syncV2: true,
       contributions: true,

@@ -450,7 +450,10 @@ export async function apiPlaceRoute(params: {
 
 // --- v3.6 Server Capabilities, Opt-in Vision Recognize & Opt-in Note Polish ---
 export function apiServerHealth(): Promise<ServerHealthCapabilities> {
-  return apiRequest<ServerHealthCapabilities>('/api/health', { method: 'GET' });
+  return apiRequest<ServerHealthCapabilities>(`/api/health?_t=${Date.now()}`, {
+    method: 'GET',
+    cache: 'no-store',
+  });
 }
 
 export function apiVisionRecognize(

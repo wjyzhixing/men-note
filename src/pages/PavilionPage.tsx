@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowDownUp,
+  ArrowUpCircle,
   Award,
   BookOpen,
   Check,
@@ -16,6 +17,7 @@ import {
   Globe,
   Heart,
   Link2,
+  Loader2,
   MapPin,
   Navigation,
   Plus,
@@ -41,6 +43,12 @@ import {
   type WishItem,
 } from '../types/noodle';
 import { computeNoodleStats } from '../utils/stats';
+import {
+  applyAppUpgradeAndReload,
+  checkForAppUpdate,
+  CLIENT_APP_VERSION,
+  type AppUpdateCheckResult,
+} from '../utils/appUpdate';
 import { copyToClipboard, formatDistance, getMapNavLinks } from '../utils/location';
 import {
   calcDistanceMeters,
@@ -75,6 +83,8 @@ interface PavilionPageProps {
   conflictCount: number;
   trashCount: number;
   publishedCount: number;
+  serverAppVersion?: string | null;
+  hasNewerAppVersion?: boolean;
   onSelectEntry: (entry: NoodleEntry) => void;
   onOpenWishEditor: (prefill: WishDraftPrefill) => void;
   onToggleWishManual: (item: WishItem) => Promise<void>;
@@ -106,6 +116,8 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   conflictCount,
   trashCount,
   publishedCount,
+  serverAppVersion,
+  hasNewerAppVersion = false,
   onSelectEntry,
   onOpenWishEditor,
   onToggleWishManual,
@@ -131,6 +143,9 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   const [wishOpenOnly, setWishOpenOnly] = useState(false);
   const [wishSort, setWishSort] = useState<'time' | 'distance'>('time');
   const [relinkingWishId, setRelinkingWishId] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [upgradingApp, setUpgradingApp] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(null);
 
   const stats = useMemo(() => computeNoodleStats(entries), [entries]);
   const realEntries = useMemo(
@@ -214,6 +229,43 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
     }
     return Array.from(groups.values());
   }, [filteredPendingWishes, userLocation]);
+
+  const handleCheckVersion = async () => {
+    if (checkingUpdate || upgradingApp) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForAppUpdate();
+      setUpdateCheckResult(res);
+      if (res.offline) {
+        onShowToast('当前处于离线状态，联网后再点检测最新版哦');
+      } else if (res.needsUpgrade) {
+        onShowToast(
+          `发现新版本 ${res.serverVersion ? `v${res.serverVersion.replace(/^v/, '')}` : '（已缓存待切换）'}，点击「刷新升级」即可进入`
+        );
+      } else if (res.ok) {
+        onShowToast(`当前已是最新版本 v${res.clientVersion}`);
+      } else {
+        onShowToast(res.errorMessage || '版本检测失败，可直接点「清缓存刷新」重试');
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleApplyUpgrade = async () => {
+    if (upgradingApp) return;
+    setUpgradingApp(true);
+    try {
+      const res = await applyAppUpgradeAndReload();
+      if (!res.ok) {
+        onShowToast(res.message);
+        setUpgradingApp(false);
+      }
+    } catch {
+      onShowToast('刷新失败，请尝试重新打开浏览器页面');
+      setUpgradingApp(false);
+    }
+  };
 
   return (
     <div className="safe-bottom-nav">
@@ -1280,9 +1332,80 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
                 </button>
               </div>
 
-              <p className="text-[11px] leading-relaxed text-[#8C7C72] pt-1 border-t border-dashed border-[#DFD2C0]">
-                v3.5 我的面馆地图：吃面足迹地图与海报 + 智能想吃清单（保留理由与打卡关联）+ 老店复吃档案与私人点单提醒。
-              </p>
+              {/* v3.6.1 Version Check & Mobile Cache Refresh Card (NEVER touches IndexedDB) */}
+              <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ArrowUpCircle size={16} className="text-[#E47D55] shrink-0" />
+                    <span className="text-xs font-bold text-[#3B2F2A]">版本检测与刷新升级</span>
+                  </div>
+                  {(() => {
+                    const hasUpgrade =
+                      Boolean(updateCheckResult?.needsUpgrade) || hasNewerAppVersion;
+                    const targetVer =
+                      updateCheckResult?.serverVersion || serverAppVersion || CLIENT_APP_VERSION;
+                    if (hasUpgrade) {
+                      return (
+                        <span className="shrink-0 rounded-full bg-[#FDF0E9] border border-[#E47D55] px-2 py-0.5 text-[10.5px] font-bold text-[#C65B32]">
+                          新版本 v{targetVer.replace(/^v/, '')}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="shrink-0 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2 py-0.5 text-[10.5px] font-mono-receipt text-[#6B5B53]">
+                        v{CLIENT_APP_VERSION}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-[#8C7C72]">
+                  {updateCheckResult?.offline
+                    ? '当前处于离线状态；联网后可检测云端新版，本机手账已安全保留。'
+                    : updateCheckResult?.needsUpgrade || hasNewerAppVersion
+                      ? `检测到新版本 v${(updateCheckResult?.serverVersion || serverAppVersion || CLIENT_APP_VERSION).replace(/^v/, '')}，点右侧按钮清理手机浏览器旧缓存即可进入新版（手账与照片完全保留）。`
+                      : updateCheckResult?.ok
+                        ? `云端已核对：线上 v${(updateCheckResult.serverVersion || CLIENT_APP_VERSION).replace(/^v/, '')} · 若手机画面仍显示旧版，可点右侧强制清缓存刷新。`
+                        : '遇到手机端更新不生效时，点此检测并仅清理页面静态资源缓存，绝不删除本机手账与照片。'}
+                </p>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCheckVersion}
+                    disabled={checkingUpdate || upgradingApp}
+                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#FFFDF9] border border-[#DFD2C0] py-2 px-2.5 text-xs font-semibold text-[#5E4E46] disabled:opacity-50 active:scale-[0.98] transition-transform"
+                  >
+                    {checkingUpdate ? (
+                      <Loader2 size={13} className="animate-spin text-[#E47D55]" />
+                    ) : (
+                      <RefreshCw size={13} className="text-[#8C7C72]" />
+                    )}
+                    {checkingUpdate ? '检测中…' : '检测新版本'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyUpgrade}
+                    disabled={checkingUpdate || upgradingApp}
+                    className={`flex-[1.2] inline-flex items-center justify-center gap-1 rounded-xl py-2 px-2.5 text-xs font-bold disabled:opacity-50 active:scale-[0.98] transition-transform ${
+                      updateCheckResult?.needsUpgrade || hasNewerAppVersion
+                        ? 'bg-[#E47D55] text-[#FFFDF9] shadow-xs'
+                        : 'bg-[#FDF0E9] border border-[#F4C8B3] text-[#C65B32]'
+                    }`}
+                  >
+                    {upgradingApp ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <ArrowUpCircle size={13} />
+                    )}
+                    {upgradingApp
+                      ? '正在清理刷新…'
+                      : updateCheckResult?.needsUpgrade || hasNewerAppVersion
+                        ? '立即刷新升级'
+                        : '清缓存刷新新版'}
+                  </button>
+                </div>
+              </div>
             </section>
           </div>
         )}

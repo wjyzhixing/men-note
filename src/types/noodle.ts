@@ -346,6 +346,7 @@ export interface NotePolishResponse {
 
 export interface ServerHealthCapabilities {
   protocolVersion: string;
+  appVersion?: string;
   capabilities: {
     syncV2?: boolean;
     contributions?: boolean;

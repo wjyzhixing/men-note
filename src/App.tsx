@@ -58,6 +58,7 @@ import {
 import { createSeedEntries, createSeedWishes } from './db/seedData';
 import { apiServerHealth } from './services/api';
 import { abortActiveSync, runCloudSync } from './services/sync';
+import { CLIENT_APP_VERSION, compareSemver, stripUpgradeQueryParam } from './utils/appUpdate';
 import { revokeAllAuthMediaUrls, setAuthMediaContext } from './utils/authMedia';
 import { shouldShowIosInstallPrompt } from './utils/ios';
 import { loadCachedNearbyState } from './utils/location';
@@ -157,6 +158,7 @@ export const App: React.FC = () => {
     visionRecognize: boolean;
     notePolish: boolean;
   }>({ visionRecognize: true, notePolish: true });
+  const [serverVersionHint, setServerVersionHint] = useState<string | null>(null);
   const [spaceGenTick, setSpaceGenTick] = useState(() => getSessionGen());
   const [selectedEntry, setSelectedEntry] = useState<NoodleEntry | null>(null);
   const [posterEntry, setPosterEntry] = useState<NoodleEntry | null>(null);
@@ -360,6 +362,7 @@ export const App: React.FC = () => {
 
   // Initial load, space binding & startup sync
   useEffect(() => {
+    stripUpgradeQueryParam();
     let mounted = true;
     (async () => {
       requestPersistentStorage().catch(() => undefined);
@@ -407,6 +410,10 @@ export const App: React.FC = () => {
               visionRecognize: h.capabilities?.visionRecognize ?? true,
               notePolish: h.capabilities?.notePolish ?? true,
             });
+            const srvVer = (h.appVersion || h.protocolVersion || '').trim();
+            if (srvVer) {
+              setServerVersionHint(srvVer);
+            }
           })
           .catch(() => undefined);
       }
@@ -918,6 +925,10 @@ export const App: React.FC = () => {
             conflictCount={conflicts.length}
             trashCount={trashCount}
             publishedCount={contributions.filter((c) => !c.revokedAt && !c.pendingRevoke).length}
+            serverAppVersion={serverVersionHint}
+            hasNewerAppVersion={Boolean(
+              serverVersionHint && compareSemver(CLIENT_APP_VERSION, serverVersionHint) < 0
+            )}
             onSelectEntry={(entry) => setSelectedEntry(entry)}
             onOpenWishEditor={handleOpenWishEditor}
             onToggleWishManual={handleToggleWishManual}

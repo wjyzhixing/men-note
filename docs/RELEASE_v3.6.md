@@ -1,6 +1,6 @@
 # 《麺と私 · 吃面手账》v3.6.0 发布与部署操作手册（Runbook）
 
-> **适用版本**：`v3.6.0`（预发分支 `release/v3.6`，待正式发版时 fast-forward 合入 `main`）  
+> **适用版本**：`v3.6.0 / v3.6.1`（`release/v3.6` 含 `v3.6.1` 手机端版本检测与清缓存刷新补丁；无新增数据库列变更）  
 > **核心内容**：F4 随手记面（30 秒手动快记表单 · 单图授权脱敏 AI 拍照识面 · EXIF 拍摄日补记 · 多来源独立草稿箱 · 碎碎念原文对比润色 · 保存后「查看 / 补两句 / 做海报」即时反馈栏）  
 > **数据库变更**：纯增量无破坏迁移 `worker/migrations/0005_v36_quick_entry_vision.sql`（仅 `ALTER TABLE entries ADD COLUMN` 4 个可空列：`noodle_origin`、`noodle_style`、`explicit_score`、`explicit_category`，**不删除/修改任何已有字段与生产数据**）  
 > **客户端升级**：Dexie IndexedDB `v5 → v6`（新增 `entryDrafts` 多来源草稿表，自动迁移旧版单草稿并完整保留所有原有主键）
