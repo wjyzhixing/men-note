@@ -5,12 +5,14 @@ import type {
   CloudSession,
   EntryDraftRecord,
   NoodleEntry,
+  PassportPrefs,
   PublicContribution,
   ReportPeriodPref,
   ReportPrefsMap,
   ShopPrefRecord,
   SyncConflictItem,
   SyncV2Op,
+  UserTastePreferences,
   WishItem,
 } from '../types/noodle';
 
@@ -1635,6 +1637,8 @@ export async function clearSpaceData(spaceId: string): Promise<void> {
         db.meta.delete(`syncCursor::${spaceId}`),
         db.meta.delete(`reportPrefs::${spaceId}`),
         db.meta.delete(`dismissedRecapMonths::${spaceId}`),
+        db.meta.delete(`tastePrefs::${spaceId}`),
+        db.meta.delete(`passportPrefs::${spaceId}`),
       ]);
     }
   );
@@ -2032,6 +2036,84 @@ export async function dismissRecapMonth(
   if (current.includes(yearMonth)) return current;
   const next = [...current, yearMonth].slice(-36);
   await db.meta.put({ key: `dismissedRecapMonths::${spaceId}`, value: next });
+  return next;
+}
+
+// --- v4.0 F6/F8 Space-scoped Taste Preferences & Passport Celebration State (R2 isolated) ---
+export const DEFAULT_USER_TASTE_PREFS: UserTastePreferences = {
+  noSpicy: false,
+  avoidIngredients: [],
+  excludedShops: [],
+  maxBudget: undefined,
+  maxBudgetHard: false,
+  maxWalkMin: undefined,
+  maxWalkMinHard: false,
+  noodleFirmness: 'any',
+  noodleFirmnessHard: false,
+  brothStyle: 'any',
+  brothStyleHard: false,
+  exploreMode: 'any',
+  exploreModeHard: false,
+  personalizationEnabled: true,
+  showPersonaTitle: true,
+  customPersonaTitle: undefined,
+  dismissedInsightIds: [],
+  ruleVersion: 1,
+  updatedAt: 0,
+};
+
+export async function getSpaceTastePrefs(
+  spaceId = activeSpaceId
+): Promise<UserTastePreferences> {
+  const rec = await db.meta.get(`tastePrefs::${spaceId}`);
+  if (!rec || typeof rec.value !== 'object' || rec.value === null) {
+    return { ...DEFAULT_USER_TASTE_PREFS };
+  }
+  return {
+    ...DEFAULT_USER_TASTE_PREFS,
+    ...(rec.value as Partial<UserTastePreferences>),
+  };
+}
+
+export async function saveSpaceTastePrefs(
+  patch: Partial<UserTastePreferences>,
+  spaceId = activeSpaceId
+): Promise<UserTastePreferences> {
+  const current = await getSpaceTastePrefs(spaceId);
+  const next: UserTastePreferences = {
+    ...current,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  await db.meta.put({ key: `tastePrefs::${spaceId}`, value: next });
+  return next;
+}
+
+export async function getSpacePassportPrefs(spaceId = activeSpaceId): Promise<PassportPrefs> {
+  const rec = await db.meta.get(`passportPrefs::${spaceId}`);
+  if (!rec || typeof rec.value !== 'object' || rec.value === null) {
+    return { celebratedStampIds: [], updatedAt: 0 };
+  }
+  const val = rec.value as Partial<PassportPrefs>;
+  return {
+    celebratedStampIds: Array.isArray(val.celebratedStampIds)
+      ? val.celebratedStampIds.filter((x): x is string => typeof x === 'string')
+      : [],
+    updatedAt: typeof val.updatedAt === 'number' ? val.updatedAt : 0,
+  };
+}
+
+export async function markPassportStampsCelebrated(
+  stampIds: string[],
+  spaceId = activeSpaceId
+): Promise<PassportPrefs> {
+  const current = await getSpacePassportPrefs(spaceId);
+  const merged = Array.from(new Set([...current.celebratedStampIds, ...stampIds]));
+  const next: PassportPrefs = {
+    celebratedStampIds: merged,
+    updatedAt: Date.now(),
+  };
+  await db.meta.put({ key: `passportPrefs::${spaceId}`, value: next });
   return next;
 }
 

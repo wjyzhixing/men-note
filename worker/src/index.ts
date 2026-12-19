@@ -42,6 +42,18 @@ import {
 } from './contributions';
 import { getPhotoMedia, parseDataUrlImage, putPhotoMedia } from './storage';
 import { allocateNextSeq, processSyncV2 } from './syncV2';
+import {
+  closeMeetupVotingD1,
+  createMeetupD1,
+  decideMeetupD1,
+  getMeetupPublicD1,
+  getUserTastePrefsD1,
+  isMeetupFeatureEnabled,
+  listMyMeetupsD1,
+  revokeMeetupD1,
+  saveUserTastePrefsD1,
+  voteMeetupD1,
+} from './meetup';
 import type {
   AuthUser,
   PublicContributionScope,
@@ -68,7 +80,7 @@ app.use(
   cors({
     origin: '*',
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Meetup-Voter'],
   })
 );
 
@@ -78,8 +90,8 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-worker',
-    protocolVersion: '3.7',
-    appVersion: '3.7.0',
+    protocolVersion: '4.0',
+    appVersion: '4.0.0',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -92,6 +104,9 @@ app.get('/api/health', (c) => {
       timeJournal: true,
       visionRecognize: isVisionServiceEnabled(c.env),
       notePolish: isNotePolishEnabled(c.env),
+      tasteProfile: true,
+      meetupVote: isMeetupFeatureEnabled(c.env.MEETUP_ENABLED),
+      passport: true,
     },
     storage: c.env.PHOTOS_BUCKET ? 'r2' : 'd1',
     lbsEnabled: Boolean(c.env.TENCENT_LBS_KEY),
@@ -511,7 +526,8 @@ app.post('/api/ai/recommend', async (c) => {
     localTime: body.localTime,
     excludePoiIds: Array.isArray(body.excludePoiIds) ? body.excludePoiIds.slice(0, 20) : undefined,
     constraints: Array.isArray(body.constraints) ? body.constraints.slice(0, 12) : undefined,
-    tasteSummary: body.tasteSummary,
+    tasteSummary: body.disablePersonalization ? undefined : body.tasteSummary,
+    disablePersonalization: Boolean(body.disablePersonalization),
     previousContext: body.previousContext,
   };
 
@@ -1332,6 +1348,130 @@ app.post('/api/sync', requireAuth, async (c) => {
     entries,
     wishes,
   });
+});
+
+// --- v4.0 F6 Taste Preferences Cloud Sync ---
+app.get('/api/preferences/taste', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const user = c.get('user');
+  const data = await getUserTastePrefsD1(c.env.DB, user.id);
+  return c.json(data);
+});
+
+app.put('/api/preferences/taste', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const user = c.get('user');
+  const body = await c.req.json<{ prefs?: Record<string, unknown> }>().catch(() => null);
+  if (!body?.prefs || typeof body.prefs !== 'object') {
+    return c.json({ error: '缺少有效的偏好配置数据' }, 400);
+  }
+  const saved = await saveUserTastePrefsD1(c.env.DB, user.id, body.prefs);
+  return c.json(saved);
+});
+
+// --- v4.0 F7 Friend Meetup & Time-Limited Voting ---
+app.get('/api/meetups/mine', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const user = c.get('user');
+  const events = await listMyMeetupsD1(c.env.DB, user.id);
+  return c.json({ events });
+});
+
+app.post('/api/meetups', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const user = c.get('user');
+  const body = await c.req
+    .json<{
+      title?: string;
+      area?: string;
+      mealAt?: number;
+      budgetHint?: string;
+      candidates?: unknown;
+    }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: '请求格式错误' }, 400);
+  const res = await createMeetupD1(c.env.DB, user.id, body);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data }, 201);
+});
+
+app.get('/api/meetups/:id', async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const eventId = c.req.param('id');
+  const shareToken = c.req.query('t') || undefined;
+  const voterToken = c.req.header('X-Meetup-Voter') || c.req.query('voter') || undefined;
+  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null);
+  const res = await getMeetupPublicD1(c.env.DB, eventId, {
+    shareToken,
+    viewerUserId: resolvedAuth?.user.id,
+    voterToken,
+  });
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/vote', async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const eventId = c.req.param('id');
+  const body = await c.req
+    .json<{ shareToken?: string; voterToken?: string; candidateId?: string }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: '请求格式错误' }, 400);
+  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(() => null);
+  const res = await voteMeetupD1(c.env.DB, eventId, {
+    shareToken: body.shareToken,
+    voterToken: body.voterToken || c.req.header('X-Meetup-Voter') || undefined,
+    candidateId: body.candidateId,
+    viewerUserId: resolvedAuth?.user.id,
+  });
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/close-voting', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const user = c.get('user');
+  const res = await closeMeetupVotingD1(c.env.DB, c.req.param('id'), user.id);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/decide', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const user = c.get('user');
+  const body = await c.req.json<{ candidateId?: string }>().catch(() => null);
+  const res = await decideMeetupD1(c.env.DB, c.req.param('id'), user.id, body?.candidateId || '');
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/revoke', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!isMeetupFeatureEnabled(c.env.MEETUP_ENABLED)) {
+    return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  }
+  const user = c.get('user');
+  const res = await revokeMeetupD1(c.env.DB, c.req.param('id'), user.id);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
 });
 
 // Fallback to static PWA assets on Cloudflare Workers deployment

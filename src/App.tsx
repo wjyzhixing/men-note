@@ -3,6 +3,8 @@ import {
   EASTER_EGG_MESSAGES,
   type AppSettings,
   type CloudSession,
+  type MeetupCandidateSnapshot,
+  type MeetupEventSummary,
   type NearbyPlace,
   type NoodleEntry,
   type PublicContribution,
@@ -14,6 +16,7 @@ import {
   type SyncConflictItem,
   type SyncStatus,
   type TimeReportTab,
+  type UserTastePreferences,
   type WishDraftPrefill,
   type WishItem,
 } from './types/noodle';
@@ -22,6 +25,7 @@ import {
   countPendingRevokes,
   countPendingSyncItems,
   DEFAULT_SETTINGS,
+  DEFAULT_USER_TASTE_PREFS,
   dismissRecapMonth,
   dismissShopReminder,
   getActiveSpaceId,
@@ -35,12 +39,15 @@ import {
   getSettings,
   getSpaceConflicts,
   getSpaceContributions,
+  getSpacePassportPrefs,
   getSpaceReportPrefs,
   getSpaceShopPrefs,
+  getSpaceTastePrefs,
   getTrashedEntries,
   getTrashedWishes,
   getUserSpaceId,
   loadCloudSession,
+  markPassportStampsCelebrated,
   mergeShopDishAlias,
   onSpaceChange,
   purgeExpiredLocalTrash,
@@ -51,6 +58,7 @@ import {
   saveCloudSession,
   saveEntry,
   saveReportPeriodPref,
+  saveSpaceTastePrefs,
   saveWish,
   setActiveSpaceId,
   setMetaFlag,
@@ -63,12 +71,21 @@ import {
   updateSettings,
 } from './db/database';
 import { createSeedEntries, createSeedWishes } from './db/seedData';
-import { apiServerHealth } from './services/api';
+import {
+  apiGetTastePrefs,
+  apiListMyMeetups,
+  apiSaveTastePrefs,
+  apiServerHealth,
+} from './services/api';
 import { abortActiveSync, runCloudSync } from './services/sync';
 import { CLIENT_APP_VERSION, compareSemver, stripUpgradeQueryParam } from './utils/appUpdate';
 import { revokeAllAuthMediaUrls, setAuthMediaContext } from './utils/authMedia';
 import { shouldShowIosInstallPrompt } from './utils/ios';
 import { loadCachedNearbyState } from './utils/location';
+import {
+  computeNoodlePassport,
+  findNewlyUnlockedStampsToCelebrate,
+} from './utils/passport';
 import {
   buildRepeatOrderPrefill,
   buildShopIndex,
@@ -137,6 +154,18 @@ const ShopArchiveSheet = lazy(() =>
 const TimeReportModal = lazy(() =>
   import('./components/TimeReportModal').then((m) => ({ default: m.TimeReportModal }))
 );
+const TasteProfileModal = lazy(() =>
+  import('./components/TasteProfileModal').then((m) => ({ default: m.TasteProfileModal }))
+);
+const NoodlePassportModal = lazy(() =>
+  import('./components/NoodlePassportModal').then((m) => ({ default: m.NoodlePassportModal }))
+);
+const MeetupCreateSheet = lazy(() =>
+  import('./components/MeetupCreateSheet').then((m) => ({ default: m.MeetupCreateSheet }))
+);
+const MeetupRoomModal = lazy(() =>
+  import('./components/MeetupRoomModal').then((m) => ({ default: m.MeetupRoomModal }))
+);
 
 interface ToastState {
   message: string;
@@ -152,6 +181,8 @@ export const App: React.FC = () => {
   const [shopPrefs, setShopPrefs] = useState<ShopPrefRecord[]>([]);
   const [reportPrefs, setReportPrefs] = useState<ReportPrefsMap>({});
   const [dismissedRecapMonths, setDismissedRecapMonths] = useState<string[]>([]);
+  const [tastePrefs, setTastePrefs] = useState<UserTastePreferences>(DEFAULT_USER_TASTE_PREFS);
+  const [myMeetups, setMyMeetups] = useState<MeetupEventSummary[]>([]);
   const [contributions, setContributions] = useState<PublicContribution[]>([]);
   const [conflicts, setConflicts] = useState<SyncConflictItem[]>([]);
   const [trashCount, setTrashCount] = useState(0);
@@ -166,15 +197,19 @@ export const App: React.FC = () => {
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
 
-  // Overlays & v3.4/v3.6 Modals
+  // Overlays & v3.4/v3.6/v4.0 Modals
   const [formOpen, setFormOpen] = useState(false);
   const [formExpandDetails, setFormExpandDetails] = useState(false);
+  const [formFocusSection, setFormFocusSection] = useState<'note' | 'origin' | 'time' | undefined>(
+    undefined
+  );
   const [editingEntry, setEditingEntry] = useState<NoodleEntry | null>(null);
   const [formPrefill, setFormPrefill] = useState<EntryFormPrefill | null>(null);
   const [serverCapabilities, setServerCapabilities] = useState<{
     visionRecognize: boolean;
     notePolish: boolean;
-  }>({ visionRecognize: true, notePolish: true });
+    meetupVote: boolean;
+  }>({ visionRecognize: true, notePolish: true, meetupVote: true });
   const [serverVersionHint, setServerVersionHint] = useState<string | null>(null);
   const [spaceGenTick, setSpaceGenTick] = useState(() => getSessionGen());
   const [selectedEntry, setSelectedEntry] = useState<NoodleEntry | null>(null);
@@ -202,6 +237,16 @@ export const App: React.FC = () => {
     tab: TimeReportTab;
     yearMonth: string;
     year: number;
+  } | null>(null);
+  const [tasteProfileOpen, setTasteProfileOpen] = useState(false);
+  const [passportOpen, setPassportOpen] = useState(false);
+  const [meetupCreateState, setMeetupCreateState] = useState<{
+    open: boolean;
+    nearbyPlaces?: NearbyPlace[];
+  }>({ open: false });
+  const [meetupRoomState, setMeetupRoomState] = useState<{
+    eventId: string;
+    shareToken?: string;
   } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -271,6 +316,8 @@ export const App: React.FC = () => {
         loadedShopPrefs,
         loadedReportPrefs,
         loadedDismissedRecaps,
+        loadedTastePrefs,
+        loadedPassportPrefs,
         loadedContribs,
         loadedConflicts,
         trashedE,
@@ -285,6 +332,8 @@ export const App: React.FC = () => {
         getSpaceShopPrefs(spaceId),
         getSpaceReportPrefs(spaceId),
         getDismissedRecapMonths(spaceId),
+        getSpaceTastePrefs(spaceId),
+        getSpacePassportPrefs(spaceId),
         getSpaceContributions(spaceId),
         getSpaceConflicts(spaceId),
         getTrashedEntries(spaceId),
@@ -300,6 +349,7 @@ export const App: React.FC = () => {
       setShopPrefs(loadedShopPrefs);
       setReportPrefs(loadedReportPrefs);
       setDismissedRecapMonths(loadedDismissedRecaps);
+      setTastePrefs(loadedTastePrefs);
       setContributions(loadedContribs);
       setConflicts(loadedConflicts);
       setTrashCount(trashedE.length + trashedW.length);
@@ -319,7 +369,7 @@ export const App: React.FC = () => {
         )
       );
 
-      return { loadedEntries, loadedSession };
+      return { loadedEntries, loadedSession, loadedTastePrefs, loadedPassportPrefs };
     },
     [computeHonestSyncStatus, lastSyncError]
   );
@@ -354,11 +404,21 @@ export const App: React.FC = () => {
           : null;
       setLastSyncError(nextError);
 
-      const { loadedEntries } = await reloadData(nextError);
+      const { loadedEntries, loadedPassportPrefs } = await reloadData(nextError);
 
       setSelectedEntry((prev) =>
         prev ? loadedEntries.find((e) => e.id === prev.id) ?? null : null
       );
+
+      // AC24: Summarize any newly unlocked passport stamps once after bulk sync without repeating prior ones
+      const syncPassport = computeNoodlePassport(loadedEntries);
+      const newlyUnlocked = findNewlyUnlockedStampsToCelebrate(
+        syncPassport.allStamps,
+        loadedPassportPrefs.celebratedStampIds
+      );
+      if (newlyUnlocked.length > 0) {
+        await markPassportStampsCelebrated(newlyUnlocked.map((s) => s.id));
+      }
 
       if (result.outcome === 'synced') {
         if (!opts?.silent) {
@@ -393,9 +453,47 @@ export const App: React.FC = () => {
     }, 450);
   }, [triggerSync]);
 
+  const refreshMyMeetups = useCallback(async (token?: string) => {
+    if (!token) {
+      setMyMeetups([]);
+      return;
+    }
+    try {
+      const res = await apiListMyMeetups(token);
+      setMyMeetups(res.events ?? []);
+    } catch {
+      // ignore offline/disabled errors
+    }
+  }, []);
+
+  const syncTastePrefsFromCloud = useCallback(async (token: string, localPrefs: UserTastePreferences) => {
+    try {
+      const res = await apiGetTastePrefs(token);
+      if (res.prefs && typeof res.updatedAt === 'number' && res.updatedAt > (localPrefs.updatedAt ?? 0)) {
+        const merged = await saveSpaceTastePrefs(res.prefs);
+        setTastePrefs(merged);
+      } else if ((localPrefs.updatedAt ?? 0) > (res.updatedAt ?? 0)) {
+        await apiSaveTastePrefs(localPrefs, token).catch(() => undefined);
+      }
+    } catch {
+      // keep local prefs cleanly
+    }
+  }, []);
+
   // Initial load, space binding & startup sync
   useEffect(() => {
     stripUpgradeQueryParam();
+    // Parse v4.0 F7 meetup deep link: /?meetup=<id>&t=<token> (friends need NO login!)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const meetupId = params.get('meetup')?.trim();
+      const meetupToken = params.get('t')?.trim() || undefined;
+      if (meetupId) {
+        setMeetupRoomState({ eventId: meetupId, shareToken: meetupToken });
+      }
+    } catch {
+      // ignore invalid URL
+    }
     let mounted = true;
     (async () => {
       requestPersistentStorage().catch(() => undefined);
@@ -431,10 +529,12 @@ export const App: React.FC = () => {
       }
 
       if (mounted) {
-        const { loadedSession } = await reloadData(null);
+        const { loadedSession, loadedTastePrefs } = await reloadData(null);
         setReady(true);
         if (loadedSession && !loadedSession.sessionLocked && loadedSession.token) {
           triggerSync({ silent: true }).catch(() => undefined);
+          syncTastePrefsFromCloud(loadedSession.token, loadedTastePrefs).catch(() => undefined);
+          refreshMyMeetups(loadedSession.token).catch(() => undefined);
         }
         apiServerHealth()
           .then((h) => {
@@ -442,6 +542,7 @@ export const App: React.FC = () => {
             setServerCapabilities({
               visionRecognize: h.capabilities?.visionRecognize ?? true,
               notePolish: h.capabilities?.notePolish ?? true,
+              meetupVote: h.capabilities?.meetupVote ?? true,
             });
             const srvVer = (h.appVersion || h.protocolVersion || '').trim();
             if (srvVer) {
@@ -455,7 +556,7 @@ export const App: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [reloadData, triggerSync]);
+  }, [reloadData, triggerSync, syncTastePrefsFromCloud, refreshMyMeetups]);
 
   // R2: Cross-tab space switch listener via BroadcastChannel
   useEffect(() => {
@@ -473,6 +574,10 @@ export const App: React.FC = () => {
       setFormOpen(false);
       setPublishEntry(null);
       setTimeReportState(null);
+      setTasteProfileOpen(false);
+      setPassportOpen(false);
+      setMeetupCreateState({ open: false });
+      setMyMeetups([]);
       setSpaceGenTick(getSessionGen());
       await reloadData(null);
     });
@@ -554,14 +659,74 @@ export const App: React.FC = () => {
     setDismissedRecapMonths(next);
   };
 
+  const handleSaveTastePrefs = async (patch: Partial<UserTastePreferences>) => {
+    const next = await saveSpaceTastePrefs(patch);
+    setTastePrefs(next);
+    if (cloudSession && !cloudSession.sessionLocked && cloudSession.token) {
+      apiSaveTastePrefs(next, cloudSession.token).catch(() => undefined);
+    }
+  };
+
+  const handleCloseMeetupRoom = () => {
+    setMeetupRoomState(null);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('meetup') || url.searchParams.has('t')) {
+        url.searchParams.delete('meetup');
+        url.searchParams.delete('t');
+        const clean = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState(window.history.state, '', clean || '/');
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleJournalDecidedMeetupShop = (shop: MeetupCandidateSnapshot) => {
+    setEditingEntry(null);
+    setFormPrefill({
+      shopName: shop.shopName,
+      noodleName: shop.recommendedNoodle,
+      poiId: shop.poiId,
+      shopAddress: shop.address,
+      shopCity: shop.city,
+      shopLat: shop.lat,
+      shopLng: shop.lng,
+      sourceKey: `meetup:${shop.poiId || shop.shopName}`,
+      sourceLabel: `约饭打卡 · ${shop.shopName}`,
+    });
+    setFormExpandDetails(false);
+    setFormFocusSection(undefined);
+    setFormOpen(true);
+  };
+
   const handleSaveEntry = async (entry: NoodleEntry, linkedWishId?: string) => {
     const isCreate = !editingEntry;
     const saved = await saveEntry(entry, { markDirty: true, linkWishId: linkedWishId });
 
-    await reloadData();
+    const { loadedEntries, loadedPassportPrefs } = await reloadData();
 
     if (selectedEntry && selectedEntry.id === saved.id) {
       setSelectedEntry(saved);
+    }
+
+    // AC24: Check newly unlocked passport stamps (never replays already-celebrated stamps!)
+    const updatedPassport = computeNoodlePassport(loadedEntries);
+    const newlyUnlocked = findNewlyUnlockedStampsToCelebrate(
+      updatedPassport.allStamps,
+      loadedPassportPrefs.celebratedStampIds
+    );
+    let stampCelebrationSuffix = '';
+    if (newlyUnlocked.length > 0) {
+      await markPassportStampsCelebrated(newlyUnlocked.map((s) => s.id));
+      const titles = newlyUnlocked
+        .slice(0, 2)
+        .map((s) => `「${s.title}」`)
+        .join('、');
+      stampCelebrationSuffix =
+        newlyUnlocked.length > 2
+          ? ` · 🏅 解锁 ${titles} 等 ${newlyUnlocked.length} 枚护照印章`
+          : ` · 🏅 解锁护照印章 ${titles}`;
     }
 
     if (isCreate) {
@@ -569,8 +734,8 @@ export const App: React.FC = () => {
         ? EASTER_EGG_MESSAGES[Math.floor(Math.random() * EASTER_EGG_MESSAGES.length)]
         : '';
       const baseText = linkedWishId
-        ? `已收进手账（已拔草心愿）${easterMsg ? ` · ${easterMsg}` : ''}`
-        : `已收进手账${easterMsg ? ` · ${easterMsg}` : ''}`;
+        ? `已收进手账（已拔草心愿）${stampCelebrationSuffix || (easterMsg ? ` · ${easterMsg}` : '')}`
+        : `已收进手账${stampCelebrationSuffix || (easterMsg ? ` · ${easterMsg}` : '')}`;
       showToast(baseText, {
         actions: [
           {
@@ -588,6 +753,7 @@ export const App: React.FC = () => {
               setEditingEntry(saved);
               setFormPrefill(null);
               setFormExpandDetails(true);
+              setFormFocusSection('note');
               setFormOpen(true);
             },
           },
@@ -601,7 +767,7 @@ export const App: React.FC = () => {
         ],
       });
     } else {
-      showToast('私人手账修改已保存');
+      showToast(`私人手账修改已保存${stampCelebrationSuffix}`);
     }
 
     if (cloudSession && !cloudSession.sessionLocked) {
@@ -843,8 +1009,14 @@ export const App: React.FC = () => {
     setCloudSession(nextSession);
     setSelectedEntry(null);
     setTimeReportState(null);
+    setTasteProfileOpen(false);
+    setPassportOpen(false);
+    setMeetupCreateState({ open: false });
 
     await triggerSync({ forceFull: true, silent: true });
+    const latestTaste = await getSpaceTastePrefs(targetSpace);
+    syncTastePrefsFromCloud(nextSession.token, latestTaste).catch(() => undefined);
+    refreshMyMeetups(nextSession.token).catch(() => undefined);
 
     // Check if there are real guest items waiting for user's merge decision (AC05)
     const guestCandidates = await getGuestMergeCandidates(targetSpace);
@@ -888,6 +1060,10 @@ export const App: React.FC = () => {
     setSelectedEntry(null);
     setPublishEntry(null);
     setTimeReportState(null);
+    setTasteProfileOpen(false);
+    setPassportOpen(false);
+    setMeetupCreateState({ open: false });
+    setMyMeetups([]);
     setLastSyncError(null);
     await reloadData(null);
 
@@ -976,6 +1152,10 @@ export const App: React.FC = () => {
               if (loc) setAiInitialLocation(loc);
               setAiSheetOpen(true);
             }}
+            meetupEnabled={serverCapabilities.meetupVote}
+            onOpenMeetupCreate={(nearbyList) =>
+              setMeetupCreateState({ open: true, nearbyPlaces: nearbyList })
+            }
             onShowToast={(m) => showToast(m)}
           />
         </Suspense>
@@ -1008,9 +1188,18 @@ export const App: React.FC = () => {
             hasNewerAppVersion={Boolean(
               serverVersionHint && compareSemver(CLIENT_APP_VERSION, serverVersionHint) < 0
             )}
+            tastePrefs={tastePrefs}
+            meetupEnabled={serverCapabilities.meetupVote}
+            myMeetups={myMeetups}
             onSelectEntry={(entry) => setSelectedEntry(entry)}
             onOpenNewEntry={handleOpenNewEntry}
             onOpenTimeReport={handleOpenTimeReport}
+            onOpenTasteProfile={() => setTasteProfileOpen(true)}
+            onOpenPassport={() => setPassportOpen(true)}
+            onOpenMeetupCreate={() => setMeetupCreateState({ open: true })}
+            onOpenMeetupRoom={(eventId, shareToken) =>
+              setMeetupRoomState({ eventId, shareToken })
+            }
             onOpenWishEditor={handleOpenWishEditor}
             onToggleWishManual={handleToggleWishManual}
             onUnlinkWish={handleUnlinkWish}
@@ -1055,6 +1244,53 @@ export const App: React.FC = () => {
           />
         )}
 
+        {tasteProfileOpen && (
+          <TasteProfileModal
+            open={tasteProfileOpen}
+            entries={entries}
+            allShops={shopIndex.allShops}
+            prefs={tastePrefs}
+            onSavePrefs={handleSaveTastePrefs}
+            onSelectEntry={(entry) => setSelectedEntry(entry)}
+            onClose={() => setTasteProfileOpen(false)}
+            onShowToast={(m) => showToast(m)}
+          />
+        )}
+
+        {passportOpen && (
+          <NoodlePassportModal
+            open={passportOpen}
+            entries={entries}
+            onClose={() => setPassportOpen(false)}
+            onOpenEntry={(entry) => setSelectedEntry(entry)}
+            onEditEntryForSupplement={(entry, focusSection) => {
+              setEditingEntry(entry);
+              setFormPrefill(null);
+              setFormExpandDetails(true);
+              setFormFocusSection(focusSection);
+              setFormOpen(true);
+            }}
+            onShowToast={(m) => showToast(m)}
+          />
+        )}
+
+        {meetupRoomState && (
+          <MeetupRoomModal
+            open={Boolean(meetupRoomState)}
+            eventId={meetupRoomState.eventId}
+            shareToken={meetupRoomState.shareToken}
+            authToken={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
+            onClose={handleCloseMeetupRoom}
+            onJournalDecidedShop={handleJournalDecidedMeetupShop}
+            onShowToast={(m) => showToast(m)}
+            onEventChanged={() => {
+              if (cloudSession && !cloudSession.sessionLocked && cloudSession.token) {
+                refreshMyMeetups(cloudSession.token).catch(() => undefined);
+              }
+            }}
+          />
+        )}
+
         {formOpen && (
           <EntryFormSheet
             open={formOpen}
@@ -1074,10 +1310,12 @@ export const App: React.FC = () => {
             notePolishEnabled={serverCapabilities.notePolish}
             sessionGen={spaceGenTick}
             initialExpandDetails={formExpandDetails}
+            initialFocusSection={formFocusSection}
             onDismissReminder={handleDismissReminder}
             onClose={() => {
               setFormOpen(false);
               setFormExpandDetails(false);
+              setFormFocusSection(undefined);
             }}
             onSave={handleSaveEntry}
           />
@@ -1193,8 +1431,20 @@ export const App: React.FC = () => {
             lastBackupAt={settings.lastBackupAt}
             onClose={() => setBackupModalOpen(false)}
             onImported={async (msg, shouldSync) => {
-              await reloadData();
-              showToast(msg);
+              const { loadedEntries, loadedPassportPrefs } = await reloadData();
+              const impPassport = computeNoodlePassport(loadedEntries);
+              const newlyUnlocked = findNewlyUnlockedStampsToCelebrate(
+                impPassport.allStamps,
+                loadedPassportPrefs.celebratedStampIds
+              );
+              if (newlyUnlocked.length > 0) {
+                await markPassportStampsCelebrated(
+                  newlyUnlocked.map((s) => s.id)
+                );
+                showToast(`${msg} · 🏅 同步解锁 ${newlyUnlocked.length} 枚吃面护照印章`);
+              } else {
+                showToast(msg);
+              }
               if (shouldSync) scheduleBackgroundSync();
             }}
             onBackupDone={(ts) => {
@@ -1258,6 +1508,28 @@ export const App: React.FC = () => {
           />
         )}
 
+        {meetupCreateState.open && (
+          <MeetupCreateSheet
+            open={meetupCreateState.open}
+            authToken={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
+            entries={entries}
+            wishes={wishes}
+            nearbyPlaces={meetupCreateState.nearbyPlaces}
+            onClose={() => setMeetupCreateState({ open: false })}
+            onRequestLogin={() => {
+              setMeetupCreateState({ open: false });
+              setCloudModalOpen(true);
+            }}
+            onCreated={(ev) => {
+              if (cloudSession && !cloudSession.sessionLocked && cloudSession.token) {
+                refreshMyMeetups(cloudSession.token).catch(() => undefined);
+              }
+              setMeetupRoomState({ eventId: ev.id, shareToken: ev.shareToken });
+            }}
+            onShowToast={(m) => showToast(m)}
+          />
+        )}
+
         {aiSheetOpen && (
           <AiNoodleSheet
             open={aiSheetOpen}
@@ -1265,6 +1537,12 @@ export const App: React.FC = () => {
             initialLocation={aiInitialLocation}
             entries={entries}
             wishes={wishes}
+            tastePrefs={tastePrefs}
+            onSaveTastePrefs={handleSaveTastePrefs}
+            onOpenTasteProfile={() => {
+              setAiSheetOpen(false);
+              setTasteProfileOpen(true);
+            }}
             onClose={() => setAiSheetOpen(false)}
             onSelectPlace={(place) => setAiDetailPlace(place)}
             onRatePlace={handleRateNearbyPlace}

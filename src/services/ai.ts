@@ -149,6 +149,7 @@ export interface AiRecommendRequestPayload {
   excludePoiIds?: string[];
   constraints?: AiConstraint[];
   tasteSummary?: AiTasteSummary;
+  disablePersonalization?: boolean;
   previousContext?: {
     lastQuery: string;
     lastKeywords: string[];

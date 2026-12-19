@@ -26,9 +26,17 @@ import type {
   NearbyPlace,
   NoodleEntry,
   ResolvedLocation,
+  UserTastePreferences,
   WishDraftPrefill,
   WishItem,
 } from '../types/noodle';
+import { DEFAULT_USER_TASTE_PREFS } from '../db/database';
+import {
+  buildAiPayloadWithPreferences,
+  buildPreferenceConstraints,
+  detectPreferenceConflicts,
+  type PreferenceConflict,
+} from '../utils/tasteProfile';
 import { apiRegeoLocation } from '../services/api';
 import {
   buildLocalTasteSummary,
@@ -57,6 +65,9 @@ interface AiNoodleSheetProps {
   initialLocation?: ResolvedLocation | null;
   entries: NoodleEntry[];
   wishes: WishItem[];
+  tastePrefs?: UserTastePreferences;
+  onSaveTastePrefs?: (patch: Partial<UserTastePreferences>) => Promise<void> | void;
+  onOpenTasteProfile?: () => void;
   onClose: () => void;
   onSelectPlace: (place: NearbyPlace) => void;
   onRatePlace: (place: NearbyPlace) => void;
@@ -157,12 +168,16 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
   initialLocation,
   entries,
   wishes,
+  tastePrefs,
+  onSaveTastePrefs,
+  onOpenTasteProfile,
   onClose,
   onSelectPlace,
   onRatePlace,
   onOpenWishEditor,
   onShowToast,
 }) => {
+  const effectivePrefs = tastePrefs ?? DEFAULT_USER_TASTE_PREFS;
   const cachedAiRef = useRef(loadCachedAiSession());
   const cachedAi = cachedAiRef.current;
 
@@ -184,11 +199,21 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
     cachedAi?.result?.constraints ?? []
   );
   const [showPendingGroup, setShowPendingGroup] = useState(false);
+  const [bypassHistoryThisTurn, setBypassHistoryThisTurn] = useState(false);
+  const [pendingConflict, setPendingConflict] = useState<{
+    query: string;
+    conflicts: PreferenceConflict[];
+  } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
 
   const tastePack = useMemo(() => buildLocalTasteSummary(entries, wishes), [entries, wishes]);
+  const longTermConstraints = useMemo(
+    () => buildPreferenceConstraints(effectivePrefs),
+    [effectivePrefs]
+  );
+  const isHistoryDisabled = !effectivePrefs.personalizationEnabled || bypassHistoryThisTurn;
 
   const wishPoiSet = useMemo(() => {
     const ids = new Set<string>();
@@ -255,6 +280,8 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
         excludeIds?: string[];
         isFollowUp?: boolean;
         constraintsOverride?: AiConstraint[];
+        skipConflictCheck?: boolean;
+        relaxedConflictKinds?: Array<'no_spicy' | 'avoid_ingredient'>;
       }
     ) => {
       const clean = promptText.trim();
@@ -262,6 +289,16 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
         setErrorMsg('先告诉我你现在想吃什么口味、预算或心情吧～');
         return;
       }
+
+      if (!opts?.skipConflictCheck) {
+        const conflicts = detectPreferenceConflicts(clean, effectivePrefs);
+        if (conflicts.length > 0) {
+          setPendingConflict({ query: clean, conflicts });
+          setErrorMsg(null);
+          return;
+        }
+      }
+      setPendingConflict(null);
 
       let activeLoc = location;
       if (!activeLoc) {
@@ -291,18 +328,28 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
       setCurrentStage({ step: 'planning', label: '正在解析你的必选条件与当下心情…' });
       setLastSubmittedQuery(clean);
 
+      const prefPayload = buildAiPayloadWithPreferences({
+        entries,
+        wishes,
+        prefs: effectivePrefs,
+        explicitConstraints: opts?.constraintsOverride ?? [],
+        bypassHistoryThisTurn,
+        relaxedConflictKinds: opts?.relaxedConflictKinds,
+      });
+      const mergedExcludePoiIds = Array.from(
+        new Set([...(opts?.excludeIds ?? []), ...prefPayload.excludePoiIds])
+      );
+
       try {
         const res = await streamAiNoodleRecommend(
           {
             query: clean,
             location: toAiLocation(activeLoc),
             localTime: getLocalHmTime(),
-            excludePoiIds: opts?.excludeIds,
-            constraints:
-              opts?.constraintsOverride && opts.constraintsOverride.length > 0
-                ? opts.constraintsOverride
-                : undefined,
-            tasteSummary: tastePack.summary,
+            excludePoiIds: mergedExcludePoiIds.length > 0 ? mergedExcludePoiIds : undefined,
+            constraints: prefPayload.constraints.length > 0 ? prefPayload.constraints : undefined,
+            tasteSummary: prefPayload.tasteSummary,
+            disablePersonalization: prefPayload.disablePersonalization,
             previousContext:
               opts?.isFollowUp && result
                 ? {
@@ -349,8 +396,26 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
         }
       }
     },
-    [location, tastePack.summary, result, lastSubmittedQuery, token]
+    [location, entries, wishes, effectivePrefs, bypassHistoryThisTurn, result, lastSubmittedQuery, token]
   );
+
+  const handleSaveConstraintAsLongTerm = async (c: AiConstraint) => {
+    if (!onSaveTastePrefs) return;
+    if (c.kind === 'no_spicy') {
+      await onSaveTastePrefs({ noSpicy: true });
+      onShowToast('已保存「不吃辣」为长期显式限制');
+    } else if (c.kind === 'max_price' && typeof c.value === 'number') {
+      await onSaveTastePrefs({ maxBudget: c.value, maxBudgetHard: c.hard });
+      onShowToast(`已保存「人均 ≤ ¥${c.value}」为长期预算偏好`);
+    } else if (c.kind === 'max_walk_min' && typeof c.value === 'number') {
+      await onSaveTastePrefs({ maxWalkMin: c.value, maxWalkMinHard: c.hard });
+      onShowToast(`已保存「步行 ≤ ${c.value} 分钟」为长期偏好`);
+    } else if (c.kind === 'avoid_ingredient' && typeof c.value === 'string') {
+      const next = Array.from(new Set([...(effectivePrefs.avoidIngredients ?? []), c.value]));
+      await onSaveTastePrefs({ avoidIngredients: next });
+      onShowToast(`已保存「不加${c.value}」为长期忌口`);
+    }
+  };
 
   // R7: Editable structured constraint helpers (cancels stale request & re-queries cleanly)
   const applyConstraintEdit = (nextList: AiConstraint[]) => {
@@ -489,27 +554,65 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
           ref={scrollAreaRef}
           className="flex-1 overflow-y-auto no-scrollbar px-4 py-3.5 space-y-3.5 safe-bottom"
         >
-          {/* Context Ribbon: Location + Taste DNA */}
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-2 text-[11px]">
-            <div className="flex items-center gap-1.5 min-w-0 text-[#6B5B53]">
-              <MapPin size={13} className="text-[#E47D55] shrink-0" />
-              <span className="truncate font-medium">
-                {locating
-                  ? '正在获取当前位置…'
-                  : location
-                    ? `${location.landmark || location.district || location.city} 附近`
-                    : '未定位'}
-              </span>
+          {/* Context Ribbon: Location + Taste Preferences Controls (v4.0 F6) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-2 text-[11px]">
+              <div className="flex items-center gap-1.5 min-w-0 text-[#6B5B53]">
+                <MapPin size={13} className="text-[#E47D55] shrink-0" />
+                <span className="truncate font-medium">
+                  {locating
+                    ? '正在获取当前位置…'
+                    : location
+                      ? `${location.landmark || location.district || location.city} 附近`
+                      : '未定位'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => detectSheetLocation(true)}
+                disabled={locating}
+                className="shrink-0 inline-flex items-center gap-1 text-[#C65B32] font-semibold"
+              >
+                <LocateFixed size={11} className={locating ? 'animate-spin' : ''} />
+                <span>重新定位</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => detectSheetLocation(true)}
-              disabled={locating}
-              className="shrink-0 inline-flex items-center gap-1 text-[#C65B32] font-semibold"
-            >
-              <LocateFixed size={11} className={locating ? 'animate-spin' : ''} />
-              <span>重新定位</span>
-            </button>
+
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-2 text-[11px]">
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                {effectivePrefs.personalizationEnabled ? (
+                  <button
+                    type="button"
+                    onClick={() => setBypassHistoryThisTurn((v) => !v)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                      bypassHistoryThisTurn
+                        ? 'bg-[#3B2F2A] text-[#FFFDF9] border-[#3B2F2A]'
+                        : 'bg-[#FAF6F0] text-[#6B5B53] border-[#EAE0D2]'
+                    }`}
+                  >
+                    {bypassHistoryThisTurn ? '✓ 本次不用历史偏好' : '本次不用历史偏好'}
+                  </button>
+                ) : (
+                  <span className="rounded-full bg-[#F4EFE7] border border-[#DFD2C0] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#7A6B60] whitespace-nowrap shrink-0">
+                    历史个性化已关闭
+                  </span>
+                )}
+                {longTermConstraints.length > 0 && (
+                  <span className="text-[10.5px] text-[#8C7C72] truncate">
+                    生效限制 {longTermConstraints.length} 项
+                  </span>
+                )}
+              </div>
+              {onOpenTasteProfile && (
+                <button
+                  type="button"
+                  onClick={onOpenTasteProfile}
+                  className="shrink-0 text-[11px] font-bold text-[#C65B32] whitespace-nowrap"
+                >
+                  口味与忌口 ›
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Prompt Input Card */}
@@ -578,9 +681,11 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
 
                 <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="text-[10.5px] text-[#8C7C72] truncate">
-                  {tastePack.realEntryCount > 0 || tastePack.wishCount > 0
-                    ? `已参考 ${tastePack.realEntryCount} 篇手账${tastePack.blacklistCount > 0 ? ` · 自动避雷 ${tastePack.blacklistCount} 家` : ''}${tastePack.wishCount > 0 ? ` · ${tastePack.wishCount} 家想吃` : ''}`
-                    : '会按高德口碑、距离与营业时间帮你筛选'}
+                  {isHistoryDisabled
+                    ? `不参考历史偏好${longTermConstraints.length > 0 ? ` · 保留 ${longTermConstraints.length} 项显式限制` : ' · 仅按本轮条件与口碑筛选'}`
+                    : tastePack.realEntryCount > 0 || tastePack.wishCount > 0
+                      ? `已参考 ${tastePack.realEntryCount} 篇手账${tastePack.blacklistCount > 0 ? ` · 自动避雷 ${tastePack.blacklistCount} 家` : ''}${tastePack.wishCount > 0 ? ` · ${tastePack.wishCount} 家想吃` : ''}`
+                      : '会按高德口碑、距离与营业时间帮你筛选'}
                 </span>
 
                 <button
@@ -598,6 +703,50 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
               </div>
             </form>
           </section>
+
+          {/* F6 Conflict Inquiry Banner (AC22: ask user, never silently override restrictions) */}
+          {pendingConflict && (
+            <section className="rounded-2xl bg-[#FFF8EB] border border-[#EED09A] p-3.5 space-y-2.5">
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={15} className="text-[#B57214] shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <div className="text-xs font-bold text-[#7D4F0F]">
+                    本次需求与长期显式限制存在冲突
+                  </div>
+                  {pendingConflict.conflicts.map((cf) => (
+                    <p key={`${cf.kind}-${cf.value ?? ''}`} className="text-[11.5px] leading-relaxed text-[#7A5928]">
+                      {cf.message}
+                    </p>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = pendingConflict.query;
+                    setPendingConflict(null);
+                    void runRecommend(q, { skipConflictCheck: true });
+                  }}
+                  className="rounded-full bg-[#3B2F2A] text-[#FFFDF9] px-3 py-1.5 text-[11px] font-bold active:scale-95"
+                >
+                  保留限制
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = pendingConflict.query;
+                    const kinds = Array.from(new Set(pendingConflict.conflicts.map((c) => c.kind)));
+                    setPendingConflict(null);
+                    void runRecommend(q, { skipConflictCheck: true, relaxedConflictKinds: kinds });
+                  }}
+                  className="rounded-full bg-[#FFFDF9] border border-[#E0C291] text-[#8A5A12] px-3 py-1.5 text-[11px] font-bold active:scale-95"
+                >
+                  仅这次放宽（不改长期设置）
+                </button>
+              </div>
+            </section>
+          )}
 
           {/* Workflow Stage Progress Bar */}
           {(running || currentStage) && (
@@ -694,31 +843,51 @@ export const AiNoodleSheet: React.FC<AiNoodleSheetProps> = ({
                 <span>深色=必选 · 浅绿=优先</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {activeConstraints.map((c) => (
-                  <span
-                    key={c.id}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                      c.hard
-                        ? 'bg-[#3B2F2A] text-[#FFFDF9] border-[#3B2F2A]'
-                        : 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
-                    }`}
-                  >
-                    <span>
-                      {c.hard ? '必须 · ' : '优先 · '}
-                      {c.label}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        applyConstraintEdit(activeConstraints.filter((item) => item.id !== c.id))
-                      }
-                      aria-label={`移除条件 ${c.label}`}
-                      className="opacity-75 hover:opacity-100"
+                {activeConstraints.map((c) => {
+                  const canSaveLongTerm =
+                    Boolean(onSaveTastePrefs) &&
+                    c.source !== 'preference' &&
+                    ((c.kind === 'no_spicy' && !effectivePrefs.noSpicy) ||
+                      (c.kind === 'max_price' && typeof c.value === 'number' && effectivePrefs.maxBudget !== c.value) ||
+                      (c.kind === 'max_walk_min' && typeof c.value === 'number' && effectivePrefs.maxWalkMin !== c.value) ||
+                      (c.kind === 'avoid_ingredient' &&
+                        typeof c.value === 'string' &&
+                        !effectivePrefs.avoidIngredients.includes(c.value)));
+                  return (
+                    <span
+                      key={c.id}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                        c.hard
+                          ? 'bg-[#3B2F2A] text-[#FFFDF9] border-[#3B2F2A]'
+                          : 'bg-[#EEF4EE] text-[#4E7552] border-[#CBE0CD]'
+                      }`}
                     >
-                      <X size={11} />
-                    </button>
-                  </span>
-                ))}
+                      <span>
+                        {c.hard ? '必须 · ' : '优先 · '}
+                        {c.label}
+                      </span>
+                      {canSaveLongTerm && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveConstraintAsLongTerm(c)}
+                          className="underline opacity-90 hover:opacity-100 text-[10px] ml-0.5"
+                        >
+                          设为长期
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyConstraintEdit(activeConstraints.filter((item) => item.id !== c.id))
+                        }
+                        aria-label={`移除条件 ${c.label}`}
+                        className="opacity-75 hover:opacity-100"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             </section>
           )}

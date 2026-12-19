@@ -433,8 +433,13 @@ export function evaluateCandidateConstraints(
     // HARD CONSTRAINTS
     switch (c.kind) {
       case 'exclude_shop': {
-        const target = String(c.value || '').toLowerCase();
-        if (target && textBlob.includes(target)) {
+        const target = String(c.value || '').toLowerCase().trim();
+        const normTarget = target.replace(/[（(][^）)]*[）)]/g, '').replace(/[\s·•\-_,.，。]+/g, '');
+        const normTitle = cand.title.toLowerCase().replace(/[（(][^）)]*[）)]/g, '').replace(/[\s·•\-_,.，。]+/g, '');
+        if (
+          (target && textBlob.includes(target)) ||
+          (normTarget.length >= 2 && normTitle.includes(normTarget))
+        ) {
           failedReasons.push(`已按要求避开「${c.value}」`);
         }
         break;

@@ -1064,7 +1064,14 @@ export function evaluateCandidateNode(
 
   for (const c of constraints) {
     if (!c.hard) continue;
-    if (c.kind === 'no_spicy') {
+    if (c.kind === 'exclude_shop') {
+      const target = String(c.value || '').trim().toLowerCase();
+      const normTarget = target.replace(/[（(][^）)]*[）)]/g, '').replace(/[\s·•\-_,.，。]+/g, '');
+      const normTitle = title.toLowerCase().replace(/[（(][^）)]*[）)]/g, '').replace(/[\s·•\-_,.，。]+/g, '');
+      if ((target && text.includes(target)) || (normTarget.length >= 2 && normTitle.includes(normTarget))) {
+        return { bucket: 'excluded', matchedCount: 0, pendingCount: 0, evidenceTags: [], missingChecks: [] };
+      }
+    } else if (c.kind === 'no_spicy') {
       if (/(重庆小面|酸辣粉|麻辣|川味|川面|红油|辣面|湘菜|冒菜|藤椒|泡椒|剁椒|火鸡面|担担面|泼辣|油泼辣子|香辣)/.test(text)) {
         return { bucket: 'excluded', matchedCount: 0, pendingCount: 0, evidenceTags: [], missingChecks: [] };
       }
@@ -1086,6 +1093,13 @@ export function evaluateCandidateNode(
         pendingCount += 1;
         missingChecks.push('汤底不含猪肉待确认');
       }
+    } else if (c.kind === 'avoid_ingredient' && typeof c.value === 'string' && c.value.trim()) {
+      const ing = c.value.trim().toLowerCase();
+      if (text.includes(ing)) {
+        return { bucket: 'excluded', matchedCount: 0, pendingCount: 0, evidenceTags: [], missingChecks: [] };
+      }
+      pendingCount += 1;
+      missingChecks.push(`点单时备注不要${c.value}`);
     } else if (c.kind === 'max_price' && typeof c.value === 'number') {
       if (cost !== null) {
         if (cost > c.value) return { bucket: 'excluded', matchedCount: 0, pendingCount: 0, evidenceTags: [], missingChecks: [] };

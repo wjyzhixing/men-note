@@ -10,7 +10,7 @@ const pkgJson = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(pkgJson.version || '3.7.0'),
+    __APP_VERSION__: JSON.stringify(pkgJson.version || '4.0.0'),
   },
   plugins: [
     react(),

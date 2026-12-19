@@ -123,6 +123,7 @@ interface EntryFormSheetProps {
   notePolishEnabled?: boolean;
   sessionGen?: number;
   initialExpandDetails?: boolean;
+  initialFocusSection?: 'note' | 'origin' | 'time';
   onDismissReminder?: (shopKey: string, entryId: string) => Promise<void>;
   onClose: () => void;
   onSave: (entry: NoodleEntry, linkedWishId?: string) => Promise<void>;
@@ -212,6 +213,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   notePolishEnabled = true,
   sessionGen,
   initialExpandDetails = false,
+  initialFocusSection,
   onDismissReminder,
   onClose,
   onSave,
@@ -219,6 +221,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const noteSectionRef = useRef<HTMLDivElement | null>(null);
+  const originSectionRef = useRef<HTMLDivElement | null>(null);
   const submittingRef = useRef(false);
 
   const [noodleName, setNoodleName] = useState('');
@@ -365,8 +368,12 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
       setLocallyDismissedIds([]);
       setPickingNearby(false);
       setUserTouchedFields(new Set(['noodleName', 'category', 'overallScore']));
-      setShowDetails(initialExpandDetails ? true : true);
-      if (initialExpandDetails) {
+      setShowDetails(initialExpandDetails || Boolean(initialFocusSection) ? true : true);
+      if (initialFocusSection === 'origin' || initialFocusSection === 'time') {
+        window.setTimeout(() => {
+          originSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 220);
+      } else if (initialExpandDetails) {
         window.setTimeout(() => {
           noteSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 220);
@@ -432,7 +439,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         }
       })
       .catch(() => undefined);
-  }, [open, editingEntry, prefill, draftMeta.sourceKey, initialExpandDetails]);
+  }, [open, editingEntry, prefill, draftMeta.sourceKey, initialExpandDetails, initialFocusSection]);
 
   // Build snapshot payload for keyed draft persistence
   const buildDraftPayload = useCallback(
@@ -1777,7 +1784,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                 </div>
 
                 {/* 面款与足迹 (PRD §6.1: city, noodleOrigin, noodleStyle, portionSize) */}
-                <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3.5 space-y-3">
+                <div
+                  ref={originSectionRef}
+                  className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-3.5 space-y-3"
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[#3B2F2A]">面款与足迹（选填）</span>
                     <span className="text-[10.5px] text-[#8C7C72]">用于同款比价与吃面护照</span>

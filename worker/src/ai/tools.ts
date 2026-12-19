@@ -184,11 +184,14 @@ export async function toolGetLiveWeather(
 /**
  * Tool 1: get_user_taste_profile
  * Reads user's D1 entries & wishes (if logged in) and merges with client IndexedDB summary.
+ * PRD v4.0 AC22: When `disablePersonalization` is true, skips ALL historical D1 queries and
+ * clientSummary ingestion so only explicit constraints & excludePoiIds apply.
  */
 export async function toolGetUserTasteProfile(
   db: WorkerBindings['DB'],
   userId?: string,
-  clientSummary?: AiTasteSummaryInput
+  clientSummary?: AiTasteSummaryInput,
+  opts?: { disablePersonalization?: boolean }
 ): Promise<ResolvedTasteProfile> {
   const catFreq = new Map<string, number>();
   const tagFreq = new Map<string, number>();
@@ -198,6 +201,19 @@ export async function toolGetUserTasteProfile(
   const wishByPoiId = new Map<string, { shopName: string; recommendedNoodle?: string }>();
   const wishByNormName = new Map<string, { shopName: string; recommendedNoodle?: string }>();
   let totalEntriesCount = 0;
+
+  if (opts?.disablePersonalization) {
+    return {
+      favoriteCategories: [],
+      topTags: [],
+      recentShopNames: [],
+      blacklistedShopNames,
+      blacklistedPoiIds,
+      wishByPoiId,
+      wishByNormName,
+      totalEntriesCount: 0,
+    };
+  }
 
   if (clientSummary) {
     for (const c of clientSummary.favoriteCategories ?? []) {

@@ -20,6 +20,7 @@ export interface WorkerBindings {
   VISION_BASE_URL?: string;
   VISION_API_KEY?: string;
   VISION_MODEL?: string;
+  MEETUP_ENABLED?: string;
 }
 
 export interface AuthUser {

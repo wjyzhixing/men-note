@@ -25,9 +25,11 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlink,
+  Users,
   Utensils,
   X,
 } from 'lucide-react';
@@ -36,15 +38,20 @@ import {
   REVISIT_META,
   type AppSettings,
   type CloudSession,
+  type MeetupEventSummary,
   type NoodleEntry,
   type ResolvedLocation,
   type ShopAggregate,
   type SyncStatus,
   type TimeReportTab,
+  type UserTastePreferences,
   type WishDraftPrefill,
   type WishItem,
 } from '../types/noodle';
 import { computeNoodleStats } from '../utils/stats';
+import { computeNoodlePassport } from '../utils/passport';
+import { computeTasteProfile } from '../utils/tasteProfile';
+import { DEFAULT_USER_TASTE_PREFS } from '../db/database';
 import {
   applyAppUpgradeAndReload,
   checkForAppUpdate,
@@ -87,9 +94,16 @@ interface PavilionPageProps {
   publishedCount: number;
   serverAppVersion?: string | null;
   hasNewerAppVersion?: boolean;
+  tastePrefs?: UserTastePreferences;
+  meetupEnabled?: boolean;
+  myMeetups?: MeetupEventSummary[];
   onSelectEntry: (entry: NoodleEntry) => void;
   onOpenNewEntry: () => void;
   onOpenTimeReport: (opts: { tab: TimeReportTab }) => void;
+  onOpenTasteProfile?: () => void;
+  onOpenPassport?: () => void;
+  onOpenMeetupCreate?: () => void;
+  onOpenMeetupRoom?: (eventId: string, shareToken?: string) => void;
   onOpenWishEditor: (prefill: WishDraftPrefill) => void;
   onToggleWishManual: (item: WishItem) => Promise<void>;
   onUnlinkWish: (wishId: string) => Promise<void>;
@@ -122,9 +136,16 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   publishedCount,
   serverAppVersion,
   hasNewerAppVersion = false,
+  tastePrefs,
+  meetupEnabled = true,
+  myMeetups = [],
   onSelectEntry,
   onOpenNewEntry,
   onOpenTimeReport,
+  onOpenTasteProfile,
+  onOpenPassport,
+  onOpenMeetupCreate,
+  onOpenMeetupRoom,
   onOpenWishEditor,
   onToggleWishManual,
   onUnlinkWish,
@@ -154,6 +175,11 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(null);
 
   const stats = useMemo(() => computeNoodleStats(entries), [entries]);
+  const passportSummary = useMemo(() => computeNoodlePassport(entries), [entries]);
+  const tasteSummary = useMemo(
+    () => computeTasteProfile(entries, tastePrefs ?? DEFAULT_USER_TASTE_PREFS),
+    [entries, tastePrefs]
+  );
   const realEntries = useMemo(
     () => entries.filter((e) => !e.isSample && !e.deletedAt && !e.trashedAt),
     [entries]
@@ -328,24 +354,51 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
         {section === 'lists' && listSubTab === 'wishes' && (
           <div className="space-y-3.5 animate-fade-up">
             {/* Shared Smart Wish Editor Trigger */}
-            <button
-              type="button"
-              onClick={() => onOpenWishEditor({})}
-              className="w-full paper-card rounded-2xl px-4 py-3.5 flex items-center justify-between text-left border-dashed border-[#DFD2C0] active:scale-[0.985] transition-transform"
-            >
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-[#FDF0E9] text-[#E47D55] flex items-center justify-center">
-                  <Plus size={18} />
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-[#3B2F2A]">种草一家想去的面馆</div>
-                  <div className="text-[11px] text-[#8C7C72]">
-                    可单独保留推荐理由与备注 · 支持搜分店补坐标
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => onOpenWishEditor({})}
+                className="w-full paper-card rounded-2xl px-4 py-3.5 flex items-center justify-between text-left border-dashed border-[#DFD2C0] active:scale-[0.985] transition-transform"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-full bg-[#FDF0E9] text-[#E47D55] flex items-center justify-center shrink-0">
+                    <Plus size={18} />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-[#3B2F2A]">种草一家想去的面馆</div>
+                    <div className="text-[11px] text-[#8C7C72]">
+                      可单独保留推荐理由与备注 · 支持搜分店补坐标
+                    </div>
                   </div>
                 </div>
-              </div>
-              <ChevronRight size={16} className="text-[#C65B32]" />
-            </button>
+                <ChevronRight size={16} className="text-[#C65B32] shrink-0" />
+              </button>
+
+              {meetupEnabled && onOpenMeetupCreate && (
+                <button
+                  type="button"
+                  onClick={onOpenMeetupCreate}
+                  className="w-full rounded-2xl bg-gradient-to-r from-[#FFF9F2] to-[#FDF0E9] border border-[#F2CDB8] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-[#FFFDF9] border border-[#F4C8B3] text-[#C65B32] flex items-center justify-center shrink-0">
+                      <Users size={15} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#3B2F2A] truncate">
+                        发起面友约饭投票
+                      </div>
+                      <div className="text-[10.5px] text-[#8C7C72] truncate">
+                        从清单挑 2～5 家 · 朋友免登录匿名投票定店
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-[#E47D55] px-2.5 py-1 text-[10.5px] font-bold text-[#FFFDF9] whitespace-nowrap">
+                    发起约饭
+                  </span>
+                </button>
+              )}
+            </div>
 
             {/* Search, Filter & Sort Controls */}
             {pendingWishes.length > 0 && (
@@ -1171,13 +1224,145 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
               )}
             </section>
 
-            {/* Cute Collectible Badges */}
+            {/* v4.0 My Noodle World Hub: Taste Profile, City Passport & Friend Meetup */}
+            <section className="paper-card rounded-[22px] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles size={15} className="text-[#E47D55]" />
+                  <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                    我的面食世界
+                  </h2>
+                </div>
+                {tasteSummary.displayPersonaTitle && (
+                  <span className="rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-0.5 text-[10.5px] font-bold text-[#C65B32] whitespace-nowrap">
+                    {tasteSummary.displayPersonaTitle}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                {onOpenTasteProfile && (
+                  <button
+                    type="button"
+                    onClick={onOpenTasteProfile}
+                    className="w-full text-left rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2.5 flex items-center justify-between gap-2 active:scale-[0.99]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] flex items-center justify-center text-[#C65B32] shrink-0">
+                        <SlidersHorizontal size={15} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#3B2F2A]">口味画像与忌口</div>
+                        <div className="text-[10.5px] text-[#8C7C72] truncate">
+                          {tastePrefs && !tastePrefs.personalizationEnabled
+                            ? '已关闭历史个性化 · 仅按显式忌口筛选'
+                            : tasteSummary.hasEnoughSamples
+                              ? `近 90 天 ${tasteSummary.activeInsights.length} 条可解释习惯 · 管理忌口与避开店`
+                              : `近 90 天已记 ${tasteSummary.windowBowlCount}/5 碗 · 先设不吃辣与常避开店`}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight size={15} className="text-[#A8988C] shrink-0" />
+                  </button>
+                )}
+
+                {onOpenPassport && (
+                  <button
+                    type="button"
+                    onClick={onOpenPassport}
+                    className="w-full text-left rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2.5 flex items-center justify-between gap-2 active:scale-[0.99]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] flex items-center justify-center text-[#4E7552] shrink-0">
+                        <Award size={15} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#3B2F2A]">城市吃面护照</div>
+                        <div className="text-[10.5px] text-[#8C7C72] truncate">
+                          已盖 {passportSummary.unlockedCount} 枚印章 · 点亮 {passportSummary.cities.length} 座城市 · 导出隐私海报
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight size={15} className="text-[#A8988C] shrink-0" />
+                  </button>
+                )}
+
+                {meetupEnabled && onOpenMeetupCreate && (
+                  <div className="rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] px-3.5 py-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] flex items-center justify-center text-[#B57424] shrink-0">
+                          <Users size={15} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#3B2F2A]">面友约饭与限时投票</div>
+                          <div className="text-[10.5px] text-[#8C7C72] truncate">
+                            {myMeetups.length > 0
+                              ? `已发起 ${myMeetups.length} 场约饭投票`
+                              : '选 2～5 家店生成免登录投票链接'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onOpenMeetupCreate}
+                        className="shrink-0 rounded-full bg-[#E47D55] px-2.5 py-1 text-[10.5px] font-bold text-[#FFFDF9] whitespace-nowrap active:scale-95"
+                      >
+                        发起约饭
+                      </button>
+                    </div>
+
+                    {myMeetups.length > 0 && onOpenMeetupRoom && (
+                      <div className="space-y-1.5 pt-1 border-t border-[#EAE0D2]">
+                        {myMeetups.slice(0, 3).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onOpenMeetupRoom(m.id, m.shareToken)}
+                            className="w-full text-left rounded-xl bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-semibold text-[#3B2F2A] truncate">
+                              {m.title}
+                              {m.decidedShopName ? ` · 已定 ${m.decidedShopName}` : ''}
+                            </span>
+                            <span className="shrink-0 text-[10px] font-semibold text-[#8C7C72] whitespace-nowrap">
+                              {m.status === 'voting'
+                                ? `投票中(${m.totalVoters}票)`
+                                : m.status === 'pending_decision'
+                                  ? '待定店'
+                                  : m.status === 'decided'
+                                    ? '已定店'
+                                    : m.status === 'revoked'
+                                      ? '已撤销'
+                                      : '已过期'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Cute Collectible Badges (keeps all 8 existing badges + direct passport entry) */}
             <section className="paper-card rounded-[22px] p-4">
-              <div className="flex items-center gap-1.5 mb-3">
-                <Award size={16} className="text-[#E47D55]" />
-                <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
-                  面食成就印章墙
-                </h2>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-1.5">
+                  <Award size={16} className="text-[#E47D55]" />
+                  <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A]">
+                    面食成就印章墙
+                  </h2>
+                </div>
+                {onOpenPassport && (
+                  <button
+                    type="button"
+                    onClick={onOpenPassport}
+                    className="shrink-0 rounded-full bg-[#FDF0E9] border border-[#F4C8B3] px-2.5 py-0.5 text-[10.5px] font-bold text-[#C65B32] whitespace-nowrap"
+                  >
+                    吃面护照 ›
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 {stats.badges.map((badge) => (

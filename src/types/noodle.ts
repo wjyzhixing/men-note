@@ -359,6 +359,9 @@ export interface ServerHealthCapabilities {
     visionRecognize?: boolean;
     notePolish?: boolean;
     timeJournal?: boolean;
+    tasteProfile?: boolean;
+    meetupVote?: boolean;
+    passport?: boolean;
   };
   aiEnabled?: boolean;
   mapEnabled?: boolean;
@@ -366,6 +369,7 @@ export interface ServerHealthCapabilities {
 
 export const NOODLE_ORIGIN_PRESETS: string[] = [
   '日式拉面系',
+  '上海本帮面',
   '苏式 / 江南面',
   '西北面食',
   '川渝小面',
@@ -639,6 +643,105 @@ export interface ReportPosterPrivacyOptions {
   showWatermark: boolean;
   customTitle: string;
   customNote: string;
+}
+
+/** v4.0 F6 Personal Taste Profile & Long-Term Preferences */
+export interface ExcludedShopRule {
+  id: string;
+  shopKey?: string;
+  poiId?: string;
+  shopName: string;
+  scope: 'branch' | 'brand';
+  addedAt: number;
+}
+
+export interface UserTastePreferences {
+  noSpicy: boolean;
+  avoidIngredients: string[];
+  excludedShops: ExcludedShopRule[];
+  maxBudget?: number;
+  maxBudgetHard: boolean;
+  maxWalkMin?: number;
+  maxWalkMinHard: boolean;
+  noodleFirmness: 'firm' | 'balanced' | 'soft' | 'any';
+  noodleFirmnessHard: boolean;
+  brothStyle: 'light' | 'rich' | 'any';
+  brothStyleHard: boolean;
+  exploreMode: 'new' | 'revisit' | 'any';
+  exploreModeHard: boolean;
+  /** When false, history summary is neither sent nor queried on server */
+  personalizationEnabled: boolean;
+  /** Purely cosmetic badge toggle; never adds recommendation restrictions */
+  showPersonaTitle: boolean;
+  customPersonaTitle?: string;
+  /** Insight IDs dismissed via "这条不准 / 暂时不用于推荐" */
+  dismissedInsightIds: string[];
+  ruleVersion: number;
+  updatedAt: number;
+}
+
+/** v4.0 F7 Friend Meetup & Time-Limited Voting */
+export type MeetupEventStatus = 'voting' | 'pending_decision' | 'decided' | 'revoked' | 'expired';
+
+export interface MeetupCandidateSnapshot {
+  id: string;
+  poiId?: string;
+  shopName: string;
+  address?: string;
+  area?: string;
+  city?: string;
+  refCost?: number;
+  refOpenTime?: string;
+  amapRating?: number;
+  recommendedNoodle?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface MeetupEventPublic {
+  id: string;
+  shareToken?: string;
+  isOrganizer: boolean;
+  title: string;
+  area?: string;
+  mealAt: number;
+  budgetHint?: string;
+  status: MeetupEventStatus;
+  locked: boolean;
+  voteDeadlineAt: number;
+  expiresAt: number;
+  decidedCandidateId?: string | null;
+  decidedAt?: number | null;
+  revokedAt?: number | null;
+  totalVoters: number;
+  voteCounts: Record<string, number>;
+  myVoteCandidateId?: string | null;
+  candidates: MeetupCandidateSnapshot[];
+  createdAt: number;
+}
+
+export interface MeetupEventSummary {
+  id: string;
+  shareToken: string;
+  title: string;
+  area?: string;
+  mealAt: number;
+  status: MeetupEventStatus;
+  voteDeadlineAt: number;
+  expiresAt: number;
+  totalVoters: number;
+  candidateCount: number;
+  decidedShopName?: string;
+  createdAt: number;
+}
+
+/** v4.0 F8 City Noodle Passport */
+export type PassportTabId = 'cities' | 'origins' | 'shops';
+
+export interface PassportPrefs {
+  /** Stamp IDs whose unlock celebration has already been shown (AC24: no repeat on restore) */
+  celebratedStampIds: string[];
+  updatedAt: number;
 }
 
 export interface CategoryMeta {

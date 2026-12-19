@@ -287,7 +287,10 @@ export async function runAiRecommendWorkflow(
   }
 
   // Start user taste profile + live Amap weather lookup concurrently (zero added latency!)
-  const tastePromise = toolGetUserTasteProfile(env.DB, userId, req.tasteSummary);
+  const disablePersonalization = Boolean(req.disablePersonalization);
+  const tastePromise = toolGetUserTasteProfile(env.DB, userId, req.tasteSummary, {
+    disablePersonalization,
+  });
   const weatherPromise = toolGetLiveWeather(env.AMAP_WEB_KEY, req.location.district, req.location.city);
 
   // --- STAGE 1: Intent & Craving Planner ---
@@ -318,7 +321,7 @@ export async function runAiRecommendWorkflow(
 
   const plannerUserPrompt = `当前时间：${timeLabel}
 当前位置：${[req.location.city, req.location.district, req.location.landmark].filter(Boolean).join(' · ') || '用户当前位置'}${weatherLine}${hardLine}
-用户口味画像：${tasteBriefParts.join('；') || '暂无历史记录'}${prevBrief}
+用户口味画像：${disablePersonalization ? '已关闭历史个性化（仅严格按本次需求与已设显式条件筛选）' : tasteBriefParts.join('；') || '暂无历史记录'}${prevBrief}
 
 用户说："""${cleanQuery}"""`;
 
@@ -439,7 +442,11 @@ export async function runAiRecommendWorkflow(
     }
   }
 
-  const statsMap = await toolQueryCommunityReviews(env.DB, tencentPois, userId);
+  const statsMap = await toolQueryCommunityReviews(
+    env.DB,
+    tencentPois,
+    disablePersonalization ? undefined : userId
+  );
   const candidates = await toolFilterAndScoreCandidates(tencentPois, amapPois, baiduPois, statsMap, taste, plan, {
     localTime: req.localTime,
     excludePoiIds: req.excludePoiIds,

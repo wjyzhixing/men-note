@@ -17,6 +17,7 @@ import {
   Share2,
   Sparkles,
   Star,
+  Users,
   Utensils,
   X,
 } from 'lucide-react';
@@ -71,6 +72,8 @@ interface NearbyPageProps {
   onLocationBackfilled: (msg: string) => Promise<void>;
   onSelectLocalEntry: (entry: NoodleEntry) => void;
   onOpenAiAssistant: (currentLocation: ResolvedLocation | null) => void;
+  meetupEnabled?: boolean;
+  onOpenMeetupCreate?: (nearbyPlaces: NearbyPlace[]) => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -116,6 +119,8 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
   onLocationBackfilled,
   onSelectLocalEntry,
   onOpenAiAssistant,
+  meetupEnabled = true,
+  onOpenMeetupCreate,
   onShowToast,
 }) => {
   const [subMode, setSubMode] = useState<'explore' | 'footprint'>('explore');
@@ -577,10 +582,28 @@ export const NearbyPage: React.FC<NearbyPageProps> = ({
               </p>
             </div>
           </div>
-          <span className="shrink-0 rounded-full bg-[#E47D55] px-2.5 py-1 text-[10.5px] font-bold text-[#FFFDF9]">
+          <span className="shrink-0 rounded-full bg-[#E47D55] px-2.5 py-1 text-[10.5px] font-bold text-[#FFFDF9] whitespace-nowrap">
             去问问
           </span>
         </button>
+
+        {meetupEnabled && onOpenMeetupCreate && (
+          <button
+            type="button"
+            onClick={() => onOpenMeetupCreate(places)}
+            className="mt-2 w-full rounded-2xl bg-[#FFFDF9] border border-[#EAE0D2] px-3 py-2 flex items-center justify-between gap-2 text-left active:scale-[0.99]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Users size={13} className="text-[#C65B32] shrink-0" />
+              <span className="text-[11.5px] font-semibold text-[#5A4B43] truncate">
+                和朋友约吃面？选附近 2～5 家发起匿名投票
+              </span>
+            </div>
+            <span className="shrink-0 text-[11px] font-bold text-[#C65B32] whitespace-nowrap">
+              发起约饭 ›
+            </span>
+          </button>
+        )}
 
         {locationHint && (
           <p className="mt-2 px-1 text-[11px] text-[#A87822] leading-snug">{locationHint}</p>

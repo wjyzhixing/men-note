@@ -30,6 +30,7 @@ export interface AiRecommendRequest {
   excludePoiIds?: string[];
   constraints?: AiConstraint[]; // PRD v3.4 R7: explicit structured constraints editable by user
   tasteSummary?: AiTasteSummaryInput;
+  disablePersonalization?: boolean; // PRD v4.0 AC22: bypass historical taste profile on backend
   previousContext?: {
     lastQuery: string;
     lastKeywords: string[];

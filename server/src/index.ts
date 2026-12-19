@@ -25,6 +25,20 @@ import {
   handleVisionRecognizeNode,
   isVisionEnabledNode,
 } from './v36.js';
+import {
+  closeMeetupVotingNode,
+  createMeetupNode,
+  decideMeetupNode,
+  getMeetupPublicNode,
+  getUserTastePrefsNode,
+  initV40SchemaNode,
+  isMeetupFeatureEnabled,
+  listMyMeetupsNode,
+  resolveNodeAiPersonalization,
+  revokeMeetupNode,
+  saveUserTastePrefsNode,
+  voteMeetupNode,
+} from './v40.js';
 
 interface AuthUser {
   id: string;
@@ -186,11 +200,13 @@ ensureColumn('wishes', 'lat', 'REAL');
 ensureColumn('wishes', 'lng', 'REAL');
 
 initV34SchemaNode(db, ensureColumn);
+initV40SchemaNode(db);
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
 const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
 const BAIDU_LBS_AK = process.env.BAIDU_LBS_AK || '';
 const BAIDU_ENABLED = process.env.BAIDU_ENABLED === '1' && Boolean(BAIDU_LBS_AK);
+const MEETUP_ENABLED = isMeetupFeatureEnabled(process.env.MEETUP_ENABLED);
 const AMAP_JS_KEY = process.env.AMAP_JS_KEY || '';
 const AMAP_JS_SECURITY_CODE = process.env.AMAP_JS_SECURITY_CODE || '';
 const AI_BASE_URL = process.env.AI_BASE_URL || '';
@@ -566,7 +582,7 @@ app.use(
   cors({
     origin: '*',
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Meetup-Voter'],
   })
 );
 
@@ -575,8 +591,8 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-node',
-    protocolVersion: '3.7',
-    appVersion: '3.7.0',
+    protocolVersion: '4.0',
+    appVersion: '4.0.0',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -589,6 +605,9 @@ app.get('/api/health', (c) => {
       timeJournal: true,
       visionRecognize: isVisionEnabledNode(VISION_CONFIG),
       notePolish: Boolean(AI_BASE_URL && AI_API_KEY),
+      tasteProfile: true,
+      meetupVote: MEETUP_ENABLED,
+      passport: true,
     },
     storage: 'disk',
     lbsEnabled: Boolean(TENCENT_LBS_KEY),
@@ -1361,6 +1380,7 @@ app.post('/api/ai/recommend', async (c) => {
       localTime?: string;
       excludePoiIds?: string[];
       constraints?: NodeAiConstraint[];
+      disablePersonalization?: boolean;
       tasteSummary?: {
         favoriteCategories?: string[];
         topTags?: string[];
@@ -1376,6 +1396,8 @@ app.post('/api/ai/recommend', async (c) => {
   if (!query || !body?.location || !Number.isFinite(Number(body.location.lat))) {
     return c.json({ error: '请提供想吃的需求描述和有效定位' }, 400);
   }
+
+  const personalization = resolveNodeAiPersonalization(body);
 
   const t0 = Date.now();
   const lat = Number(body.location.lat);
@@ -1410,7 +1432,7 @@ app.post('/api/ai/recommend', async (c) => {
     }>({
       systemPrompt:
         '你是《麺と私》AI 选面小助手，性格温柔可爱。必须调用 plan_noodle_search 返回共情回应、2~3个面食建议与1~2个地图搜店名词关键词（如拉面/牛肉面/面馆/拌面/意面/乌冬/米线，禁填形容词）。',
-      userPrompt: `位置：${[body.location?.city, body.location?.district, body.location?.landmark].filter(Boolean).join('·') || '附近'}${weather ? `\n实时天气：${weather.summary}` : ''}${body.tasteSummary?.favoriteCategories?.length ? `\n偏好品类：${body.tasteSummary.favoriteCategories.join('/')}` : ''}\n用户说："""${query}"""`,
+      userPrompt: `位置：${[body.location?.city, body.location?.district, body.location?.landmark].filter(Boolean).join('·') || '附近'}${weather ? `\n实时天气：${weather.summary}` : ''}${!personalization.disablePersonalization && personalization.effectiveTasteSummary?.favoriteCategories?.length ? `\n偏好品类：${personalization.effectiveTasteSummary.favoriteCategories.join('/')}` : ''}\n用户说："""${query}"""`,
       toolName: 'plan_noodle_search',
       toolDesc: '规划吃面建议与搜店关键词',
       parameters: {
@@ -1506,9 +1528,9 @@ app.post('/api/ai/recommend', async (c) => {
       queryAmapNode(amapParams, `ai-a:${lat.toFixed(3)},${lng.toFixed(3)}:${primaryKw}:${radius}`, 600_000),
     ]);
 
-    const excluded = new Set([...(body.excludePoiIds ?? []), ...(body.tasteSummary?.blacklistedPoiIds ?? [])]);
+    const excluded = new Set(personalization.excludedPoiIds);
     const blacklistedNames = new Set(
-      (body.tasteSummary?.blacklistedShopNames ?? []).map((n) => normalizeCoreTitleNode(n)).filter(Boolean)
+      personalization.blacklistedShopNames.map((n) => normalizeCoreTitleNode(n)).filter(Boolean)
     );
     const hydrated = (tRes.data ?? [])
       .filter((p) => !excluded.has(p.id) && !blacklistedNames.has(normalizeCoreTitleNode(p.title)))
@@ -2394,6 +2416,113 @@ app.post('/api/sync', requireAuth, async (c) => {
     entries,
     wishes,
   });
+});
+
+// --- v4.0 F6 Taste Preferences Cloud Sync (Node parity) ---
+app.get('/api/preferences/taste', requireAuth, (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const user = c.get('user');
+  return c.json(getUserTastePrefsNode(db, user.id));
+});
+
+app.put('/api/preferences/taste', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const user = c.get('user');
+  const body = await c.req.json<{ prefs?: Record<string, unknown> }>().catch(() => null);
+  if (!body?.prefs || typeof body.prefs !== 'object') {
+    return c.json({ error: '缺少有效的偏好配置数据' }, 400);
+  }
+  return c.json(saveUserTastePrefsNode(db, user.id, body.prefs));
+});
+
+// --- v4.0 F7 Friend Meetup & Time-Limited Voting (Node parity) ---
+app.get('/api/meetups/mine', requireAuth, (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const user = c.get('user');
+  return c.json({ events: listMyMeetupsNode(db, user.id) });
+});
+
+app.post('/api/meetups', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const user = c.get('user');
+  const body = await c.req
+    .json<{
+      title?: string;
+      area?: string;
+      mealAt?: number;
+      budgetHint?: string;
+      candidates?: unknown;
+    }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: '请求格式错误' }, 400);
+  const res = createMeetupNode(db, user.id, body);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data }, 201);
+});
+
+app.get('/api/meetups/:id', (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const eventId = c.req.param('id');
+  const shareToken = c.req.query('t') || undefined;
+  const voterToken = c.req.header('X-Meetup-Voter') || c.req.query('voter') || undefined;
+  const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+  const res = getMeetupPublicNode(db, eventId, {
+    shareToken,
+    viewerUserId: currentUser?.id,
+    voterToken,
+  });
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/vote', async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const eventId = c.req.param('id');
+  const body = await c.req
+    .json<{ shareToken?: string; voterToken?: string; candidateId?: string }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: '请求格式错误' }, 400);
+  const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+  const res = voteMeetupNode(db, eventId, {
+    shareToken: body.shareToken,
+    voterToken: body.voterToken || c.req.header('X-Meetup-Voter') || undefined,
+    candidateId: body.candidateId,
+    viewerUserId: currentUser?.id,
+  });
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/close-voting', requireAuth, (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const user = c.get('user');
+  const res = closeMeetupVotingNode(db, c.req.param('id'), user.id);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/decide', requireAuth, async (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const user = c.get('user');
+  const body = await c.req.json<{ candidateId?: string }>().catch(() => null);
+  const res = decideMeetupNode(db, c.req.param('id'), user.id, body?.candidateId || '');
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
+});
+
+app.post('/api/meetups/:id/revoke', requireAuth, (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate');
+  if (!MEETUP_ENABLED) return c.json({ error: '约饭投票功能暂未开启' }, 503);
+  const user = c.get('user');
+  const res = revokeMeetupNode(db, c.req.param('id'), user.id);
+  if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 403 | 404 | 409);
+  return c.json({ event: res.data });
 });
 
 // Serve built Vite PWA static files

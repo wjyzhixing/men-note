@@ -493,3 +493,128 @@ export function apiPolishNote(
     token
   );
 }
+
+// --- v4.0 F6 Taste Preferences Sync ---
+export function apiGetTastePrefs(
+  token: string
+): Promise<{ prefs: Partial<import('../types/noodle').UserTastePreferences> | null; updatedAt: number | null }> {
+  return apiRequest('/api/preferences/taste', { method: 'GET', cache: 'no-store' }, token);
+}
+
+export function apiSaveTastePrefs(
+  prefs: import('../types/noodle').UserTastePreferences,
+  token: string
+): Promise<{ prefs: import('../types/noodle').UserTastePreferences; updatedAt: number }> {
+  return apiRequest(
+    '/api/preferences/taste',
+    { method: 'PUT', body: JSON.stringify({ prefs }) },
+    token
+  );
+}
+
+// --- v4.0 F7 Friend Meetup & Time-Limited Voting ---
+const MEETUP_VOTER_PREFIX = 'men-note:meetup-voter:v1:';
+
+export function getOrCreateMeetupVoterToken(eventId: string): string {
+  const key = `${MEETUP_VOTER_PREFIX}${eventId}`;
+  try {
+    const existing = localStorage.getItem(key);
+    if (existing && existing.length >= 16) return existing;
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(key, token);
+    return token;
+  } catch {
+    return `fallback-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+  }
+}
+
+export function apiListMyMeetups(
+  token: string
+): Promise<{ events: import('../types/noodle').MeetupEventSummary[] }> {
+  return apiRequest('/api/meetups/mine', { method: 'GET', cache: 'no-store' }, token);
+}
+
+export function apiCreateMeetup(
+  payload: {
+    title: string;
+    area?: string;
+    mealAt: number;
+    budgetHint?: string;
+    candidates: import('../types/noodle').MeetupCandidateSnapshot[];
+  },
+  token: string
+): Promise<{ event: import('../types/noodle').MeetupEventPublic }> {
+  return apiRequest(
+    '/api/meetups',
+    { method: 'POST', body: JSON.stringify(payload) },
+    token
+  );
+}
+
+export function apiGetMeetup(
+  eventId: string,
+  opts: { shareToken?: string; voterToken?: string; authToken?: string }
+): Promise<{ event: import('../types/noodle').MeetupEventPublic }> {
+  const qs = new URLSearchParams();
+  if (opts.shareToken) qs.set('t', opts.shareToken);
+  const headers: Record<string, string> = {};
+  if (opts.voterToken) headers['X-Meetup-Voter'] = opts.voterToken;
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest(
+    `/api/meetups/${encodeURIComponent(eventId)}${suffix}`,
+    { method: 'GET', cache: 'no-store', headers },
+    opts.authToken
+  );
+}
+
+export function apiVoteMeetup(
+  eventId: string,
+  payload: { shareToken?: string; voterToken: string; candidateId: string },
+  authToken?: string
+): Promise<{ event: import('../types/noodle').MeetupEventPublic }> {
+  return apiRequest(
+    `/api/meetups/${encodeURIComponent(eventId)}/vote`,
+    {
+      method: 'POST',
+      headers: { 'X-Meetup-Voter': payload.voterToken },
+      body: JSON.stringify(payload),
+    },
+    authToken
+  );
+}
+
+export function apiCloseMeetupVoting(
+  eventId: string,
+  token: string
+): Promise<{ event: import('../types/noodle').MeetupEventPublic }> {
+  return apiRequest(
+    `/api/meetups/${encodeURIComponent(eventId)}/close-voting`,
+    { method: 'POST' },
+    token
+  );
+}
+
+export function apiDecideMeetup(
+  eventId: string,
+  candidateId: string,
+  token: string
+): Promise<{ event: import('../types/noodle').MeetupEventPublic }> {
+  return apiRequest(
+    `/api/meetups/${encodeURIComponent(eventId)}/decide`,
+    { method: 'POST', body: JSON.stringify({ candidateId }) },
+    token
+  );
+}
+
+export function apiRevokeMeetup(
+  eventId: string,
+  token: string
+): Promise<{ event: import('../types/noodle').MeetupEventPublic }> {
+  return apiRequest(
+    `/api/meetups/${encodeURIComponent(eventId)}/revoke`,
+    { method: 'POST' },
+    token
+  );
+}

@@ -43,8 +43,8 @@ describe('v3.6.1 Version detection and safe PWA cache refresh', () => {
         new Response(
           JSON.stringify({
             ok: true,
-            protocolVersion: '3.6',
-            appVersion: '3.9.0',
+            protocolVersion: '9.9',
+            appVersion: '9.9.0',
             capabilities: { quickEntry: true },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -54,7 +54,7 @@ describe('v3.6.1 Version detection and safe PWA cache refresh', () => {
 
     const res = await checkForAppUpdate();
     expect(res.ok).toBe(true);
-    expect(res.serverVersion).toBe('3.9.0');
+    expect(res.serverVersion).toBe('9.9.0');
     expect(res.hasNewerServerVersion).toBe(true);
     expect(res.hasWaitingSw).toBe(true);
     expect(res.needsUpgrade).toBe(true);
