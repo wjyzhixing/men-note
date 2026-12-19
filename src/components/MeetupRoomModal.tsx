@@ -30,6 +30,7 @@ import {
   getOrCreateMeetupVoterToken,
 } from '../services/api';
 import { copyToClipboard } from '../utils/location';
+import { meetupShareUrl } from '../services/meetupInvite';
 
 interface MeetupRoomModalProps {
   open: boolean;
@@ -222,8 +223,8 @@ export const MeetupRoomModal: React.FC<MeetupRoomModalProps> = ({
 
   const handleCopyShareLink = async () => {
     if (!event || !effectiveShareToken) return;
-    const url = `${window.location.origin}/?meetup=${encodeURIComponent(event.id)}&t=${encodeURIComponent(effectiveShareToken)}`;
-    const ok = await copyToClipboard(`🍜 ${event.title}｜快来选一家吃面：\n${url}`);
+    const url = meetupShareUrl(window.location.origin, event.id, effectiveShareToken);
+    const ok = await copyToClipboard(url);
     onShowToast(ok ? '已复制约饭投票链接' : '复制失败，请手动复制');
   };
 

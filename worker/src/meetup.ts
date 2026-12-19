@@ -197,9 +197,9 @@ interface MeetupRowD1 {
   organizer_user_id: string;
   share_token: string;
   title: string;
-  area: string | null;
+  area: string;
   meal_at: number;
-  budget_hint: string | null;
+  budget_text: string;
   vote_deadline_at: number;
   expires_at: number;
   status: string;
@@ -254,7 +254,7 @@ async function buildPublicEventD1(
     return {
       id: row.id,
       title: row.title,
-      area: row.area ?? undefined,
+      area: row.area || undefined,
       mealAt: row.meal_at,
       budgetHint: undefined,
       voteDeadlineAt: row.vote_deadline_at,
@@ -304,9 +304,9 @@ async function buildPublicEventD1(
   return {
     id: row.id,
     title: row.title,
-    area: row.area ?? undefined,
+    area: row.area || undefined,
     mealAt: row.meal_at,
-    budgetHint: row.budget_hint ?? undefined,
+    budgetHint: row.budget_text || undefined,
     voteDeadlineAt: row.vote_deadline_at,
     expiresAt: row.expires_at,
     status,
@@ -351,9 +351,13 @@ export async function createMeetupD1(
     return { ok: false, status: 400, error: schedule.error };
   }
 
-  const title = (input.title || '').trim().slice(0, 48) || '面友约饭投票';
-  const area = (input.area || '').trim().slice(0, 40) || null;
-  const budgetHint = (input.budgetHint || '').trim().slice(0, 32) || null;
+  const fields = [input.title, input.area, input.budgetHint];
+  if (fields.some((value) => value != null && typeof value !== 'string')) {
+    return { ok: false, status: 400, error: '约饭标题、区域和预算应为文本' };
+  }
+  const title = (input.title ?? '').trim().slice(0, 48) || '面友约饭投票';
+  const area = (input.area ?? '').trim().slice(0, 40);
+  const budgetHint = (input.budgetHint ?? '').trim().slice(0, 32);
   const id = `mtp_${generateSecureMeetupToken(10)}`;
   const shareToken = generateSecureMeetupToken(18);
   const candidatesJson = JSON.stringify(candidates);
@@ -361,7 +365,7 @@ export async function createMeetupD1(
   await db
     .prepare(
       `INSERT INTO meetup_events (
-         id, organizer_user_id, share_token, title, area, meal_at, budget_hint,
+         id, organizer_user_id, share_token, title, area, meal_at, budget_text,
          vote_deadline_at, expires_at, status, locked_at, candidates_json,
          decided_candidate_id, decided_at, revoked_at, created_at, updated_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'voting', NULL, ?, NULL, NULL, NULL, ?, ?)`
@@ -389,7 +393,7 @@ export async function createMeetupD1(
     title,
     area,
     meal_at: mealAt,
-    budget_hint: budgetHint,
+    budget_text: budgetHint,
     vote_deadline_at: schedule.voteDeadlineAt,
     expires_at: schedule.expiresAt,
     status: 'voting',
@@ -447,7 +451,7 @@ export async function listMyMeetupsD1(
     out.push({
       id: row.id,
       title: row.title,
-      area: row.area ?? undefined,
+      area: row.area || undefined,
       mealAt: row.meal_at,
       voteDeadlineAt: row.vote_deadline_at,
       expiresAt: row.expires_at,

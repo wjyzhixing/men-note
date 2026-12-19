@@ -22,6 +22,7 @@ import type {
   WishItem,
 } from '../types/noodle';
 import { apiCreateMeetup } from '../services/api';
+import { loadMeetupNearby, meetupShareUrl } from '../services/meetupInvite';
 import { buildShopIndex } from '../utils/shopIndex';
 import { copyToClipboard } from '../utils/location';
 
@@ -82,6 +83,23 @@ export const MeetupCreateSheet: React.FC<MeetupCreateSheetProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdEvent, setCreatedEvent] = useState<MeetupEventPublic | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [nearby, setNearby] = useState<Awaited<ReturnType<typeof loadMeetupNearby>> | null>(null);
+  const [loadingNearby, setLoadingNearby] = useState(false);
+  const [nearbyFailed, setNearbyFailed] = useState(false);
+
+  const showNearby = async () => {
+    setSourceTab('nearby');
+    if (!authToken || nearbyPlaces.length || loadingNearby || nearby?.places.length) return;
+    setLoadingNearby(true);
+    setNearbyFailed(false);
+    try {
+      setNearby(await loadMeetupNearby());
+    } catch {
+      setNearbyFailed(true);
+    } finally {
+      setLoadingNearby(false);
+    }
+  };
 
   // Reset form each time sheet opens
   useEffect(() => {
@@ -148,7 +166,8 @@ export const MeetupCreateSheet: React.FC<MeetupCreateSheetProps> = ({
   }, [entries]);
 
   const nearbyPool = useMemo<MeetupCandidateSnapshot[]>(() => {
-    return nearbyPlaces.slice(0, 20).map((p) => ({
+    const places = nearbyPlaces.length ? nearbyPlaces : nearby?.places ?? [];
+    return places.slice(0, 20).map((p) => ({
       id: `poi-${p.id}`,
       shopName: p.title,
       poiId: p.id,
@@ -162,7 +181,7 @@ export const MeetupCreateSheet: React.FC<MeetupCreateSheetProps> = ({
       refOpenTime: p.amap?.openTime || p.baidu?.openTime || undefined,
       amapRating: p.amap?.rating ?? undefined,
     }));
-  }, [nearbyPlaces]);
+  }, [nearbyPlaces, nearby]);
 
   const activePool =
     sourceTab === 'wishes' ? wishPool : sourceTab === 'visited' ? visitedPool : nearbyPool;
@@ -284,13 +303,12 @@ export const MeetupCreateSheet: React.FC<MeetupCreateSheetProps> = ({
 
   const shareUrl =
     createdEvent && createdEvent.shareToken
-      ? `${window.location.origin}/?meetup=${encodeURIComponent(createdEvent.id)}&t=${encodeURIComponent(createdEvent.shareToken)}`
+      ? meetupShareUrl(window.location.origin, createdEvent.id, createdEvent.shareToken)
       : '';
 
   const handleCopyShareUrl = async () => {
     if (!shareUrl) return;
-    const text = `🍜 ${createdEvent?.title || '约面投票'}｜点开选一家你最想吃的面馆（免登录匿名投 1 票）：\n${shareUrl}`;
-    const ok = await copyToClipboard(text);
+    const ok = await copyToClipboard(shareUrl);
     if (ok) {
       setCopiedLink(true);
       onShowToast('已复制约饭投票链接！');
@@ -568,12 +586,12 @@ export const MeetupCreateSheet: React.FC<MeetupCreateSheetProps> = ({
                   {[
                     { id: 'wishes' as const, label: `想吃(${wishPool.length})` },
                     { id: 'visited' as const, label: `吃过(${visitedPool.length})` },
-                    { id: 'nearby' as const, label: `附近(${nearbyPool.length})` },
+                    { id: 'nearby' as const, label: nearbyPool.length ? `附近(${nearbyPool.length})` : '附近' },
                   ].map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setSourceTab(tab.id)}
+                      onClick={() => tab.id === 'nearby' ? void showNearby() : setSourceTab(tab.id)}
                       className={`rounded-xl py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors ${
                         sourceTab === tab.id
                           ? 'bg-[#FFFDF9] text-[#C65B32] shadow-xs border border-[#F4C8B3]'
@@ -586,8 +604,25 @@ export const MeetupCreateSheet: React.FC<MeetupCreateSheetProps> = ({
                 </div>
 
                 {/* Pool List */}
+                {sourceTab === 'nearby' && nearby && !loadingNearby && !nearbyFailed && (
+                  <p className="text-[11px] text-[#7A6B60]">
+                    {nearby.location.source === 'ip' ? '城市定位 · ' : ''}
+                    {nearby.location.landmark || nearby.location.city} · 2 km 内的面馆
+                  </p>
+                )}
                 <div className="max-h-[190px] overflow-y-auto space-y-1.5 pr-0.5">
-                  {activePool.length === 0 ? (
+                  {sourceTab === 'nearby' && activePool.length === 0 ? (
+                    <div role="status" className="py-3 text-center text-xs text-[#7A6B60]">
+                      {loadingNearby ? '正在查找附近面馆…' : (
+                        <>
+                          <p>{nearbyFailed ? '暂时无法加载附近面馆，请检查网络或定位权限。' : '附近暂未找到面馆，可在下方手动添加。'}</p>
+                          <button type="button" onClick={showNearby} className="mt-1 p-2 font-semibold text-[#B65832]">
+                            重新查找
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : activePool.length === 0 ? (
                     <p className="py-4 text-center text-xs text-[#9C8D82]">
                       该分类下暂无可选面馆，可切换标签或在下方手动添加店名
                     </p>

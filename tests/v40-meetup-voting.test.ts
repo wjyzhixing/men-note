@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import {
@@ -18,6 +19,7 @@ import {
   createMeetupD1,
   decideMeetupD1,
   getMeetupPublicD1,
+  listMyMeetupsD1,
   revokeMeetupD1,
   voteMeetupD1,
 } from '../worker/src/meetup';
@@ -51,9 +53,16 @@ function createSqliteD1Shim(sqlite: DatabaseSync): D1Database {
   } as unknown as D1Database;
 }
 
-function makeFreshDb() {
+function makeNodeDb() {
   const db = new DatabaseSync(':memory:');
   initV40SchemaNode(db);
+  return db;
+}
+
+function makeWorkerDb() {
+  const db = new DatabaseSync(':memory:');
+  const migration = new URL('../worker/migrations/0006_v40_world.sql', import.meta.url);
+  db.exec(readFileSync(migration, 'utf8'));
   return db;
 }
 
@@ -137,7 +146,7 @@ describe('v4.0 F7 (AC23): Meetup Schedule, Sanitizer & Dual-Backend Voting Lifec
   });
 
   it('runs complete AC23 anonymous voting, idempotency, tie-decision, late-vote rejection & revoke on Node SQLite', () => {
-    const db = makeFreshDb();
+    const db = makeNodeDb();
     const t0 = Date.UTC(2026, 5, 15, 10, 0, 0);
     const mealAt = t0 + 3 * 3600_000;
 
@@ -250,8 +259,40 @@ describe('v4.0 F7 (AC23): Meetup Schedule, Sanitizer & Dual-Backend Voting Lifec
     }
   });
 
-  it('maintains 100% parity on Cloudflare Worker D1 handlers including lazy expiry cleanup', async () => {
-    const sqlite = makeFreshDb();
+  it('rejects malformed optional fields before inserting a meetup on D1', async () => {
+    const sqlite = makeWorkerDb();
+    const d1 = createSqliteD1Shim(sqlite);
+    const now = Date.UTC(2026, 5, 15, 10);
+    for (const field of ['title', 'area', 'budgetHint']) {
+      const result = await createMeetupD1(d1, 'host', {
+        [field]: 123, mealAt: now + 3600_000, candidates: SAMPLE_CANDIDATES,
+      }, now);
+      expect(result).toMatchObject({ ok: false, status: 400 });
+    }
+    expect(await listMyMeetupsD1(d1, 'host', now)).toEqual([]);
+    sqlite.close();
+  });
+
+  it('persists the meetup area and budget for guests on the deployed D1 schema', async () => {
+    const sqlite = makeWorkerDb();
+    const d1 = createSqliteD1Shim(sqlite);
+    const now = Date.UTC(2026, 5, 15, 10);
+    const created = await createMeetupD1(d1, 'host', {
+      area: ' 静安寺 ', budgetHint: ' ¥40左右 ', mealAt: now + 3600_000,
+      candidates: SAMPLE_CANDIDATES,
+    }, now);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const { id, shareToken } = created.data;
+    const guest = await getMeetupPublicD1(d1, id, { shareToken, now });
+    expect(guest).toMatchObject({
+      ok: true, data: { area: '静安寺', budgetHint: '¥40左右', isOrganizer: false },
+    });
+    sqlite.close();
+  });
+
+  it('allows voting without area or budget on D1 and cleans up expired events', async () => {
+    const sqlite = makeWorkerDb();
     const d1 = createSqliteD1Shim(sqlite);
     const t0 = Date.UTC(2026, 5, 15, 10, 0, 0);
     const mealAt = t0 + 2 * 3600_000;
@@ -266,6 +307,11 @@ describe('v4.0 F7 (AC23): Meetup Schedule, Sanitizer & Dual-Backend Voting Lifec
     if (!created.ok) return;
     const ev = created.data;
 
+    expect(ev.area).toBeUndefined();
+    expect(ev.budgetHint).toBeUndefined();
+    const mine = await listMyMeetupsD1(d1, 'org-d1', t0);
+    expect(mine[0].area).toBeUndefined();
+
     // Anonymous vote & change
     const v1 = await voteMeetupD1(d1, ev.id, {
       shareToken: ev.shareToken,
@@ -274,6 +320,13 @@ describe('v4.0 F7 (AC23): Meetup Schedule, Sanitizer & Dual-Backend Voting Lifec
       now: t0 + 1000,
     });
     expect(v1.ok && v1.data.totalVoters === 1).toBe(true);
+    const changed = await voteMeetupD1(d1, ev.id, {
+      shareToken: ev.shareToken, voterToken: 'd1-voter-token-0001',
+      candidateId: 'c2', now: t0 + 1500,
+    });
+    expect(changed).toMatchObject({
+      ok: true, data: { totalVoters: 1, voteCounts: { c1: 0, c2: 1 } },
+    });
 
     // Zero-vote / active decide allowed for organizer
     const decided = await decideMeetupD1(d1, ev.id, 'org-d1', 'c2', t0 + 2000);
@@ -311,5 +364,6 @@ describe('v4.0 F7 (AC23): Meetup Schedule, Sanitizer & Dual-Backend Voting Lifec
       const rev2 = await revokeMeetupD1(d1, created2.data.id, 'org-d1', t0 + 6000);
       expect(rev2.ok && rev2.data.status === 'revoked').toBe(true);
     }
+    sqlite.close();
   });
 });
