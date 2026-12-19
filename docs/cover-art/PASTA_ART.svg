@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 720">
+  <defs>
+    <radialGradient id="cloth2" cx="50%" cy="45%" r="72%">
+      <stop offset="0%" stop-color="#FAF6EE"/>
+      <stop offset="100%" stop-color="#EAE0D1"/>
+    </radialGradient>
+    <filter id="sh2" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#5B4B3E" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="900" height="720" fill="url(#cloth2)"/>
+  <!-- Gingham cafe tablecloth lines -->
+  <g stroke="#E3D4C0" stroke-width="26" opacity="0.32">
+    <line x1="0" y1="100" x2="900" y2="100"/>
+    <line x1="0" y1="300" x2="900" y2="300"/>
+    <line x1="0" y1="500" x2="900" y2="500"/>
+    <line x1="140" y1="0" x2="140" y2="720"/>
+    <line x1="440" y1="0" x2="440" y2="720"/>
+    <line x1="740" y1="0" x2="740" y2="720"/>
+  </g>
+  <!-- Ceramic pasta plate -->
+  <g filter="url(#sh2)">
+    <circle cx="450" cy="360" r="245" fill="#FFFDF9" stroke="#E5D9C8" stroke-width="6"/>
+    <circle cx="450" cy="360" r="178" fill="#F8F1E4" stroke="#EBDDC9" stroke-width="3"/>
+  </g>
+  <!-- Creamy carbonara sauce pool -->
+  <ellipse cx="450" cy="368" rx="154" ry="138" fill="#F8E7B9"/>
+  <!-- Twirled spaghetti nest -->
+  <g fill="none" stroke="#F1C96B" stroke-width="11" stroke-linecap="round">
+    <path d="M330 355 C355 255 535 255 562 352 C585 435 485 495 390 470 C315 448 312 375 362 332"/>
+    <path d="M362 375 C390 292 518 298 532 372 C545 438 450 470 392 438"/>
+    <path d="M386 356 C420 315 498 326 502 380 C505 422 436 442 402 406"/>
+  </g>
+  <g fill="none" stroke="#FFF4D0" stroke-width="3.5" opacity="0.8">
+    <path d="M342 348 C370 268 525 270 550 350"/>
+    <path d="M372 370 C400 308 508 310 520 370"/>
+  </g>
+  <!-- Crispy bacon pieces -->
+  <g fill="#C9654B" stroke="#8C3B28" stroke-width="3">
+    <rect x="358" y="302" width="38" height="22" rx="6" transform="rotate(-18 377 313)"/>
+    <rect x="498" y="322" width="40" height="22" rx="6" transform="rotate(24 518 333)"/>
+    <rect x="485" y="420" width="36" height="22" rx="6" transform="rotate(-14 503 431)"/>
+    <rect x="372" y="418" width="36" height="20" rx="6" transform="rotate(15 390 428)"/>
+  </g>
+  <!-- Onsen egg yolk center -->
+  <circle cx="448" cy="362" r="46" fill="#FFFDF8" opacity="0.92"/>
+  <circle cx="448" cy="362" r="28" fill="#F29538"/>
+  <ellipse cx="439" cy="353" rx="9" ry="5" transform="rotate(-25 439 353)" fill="#FFE0A3" opacity="0.82"/>
+  <!-- Basil leaves & cracked black pepper -->
+  <path d="M482 332 C504 310 528 318 520 342 C510 360 486 350 482 332 Z" fill="#6F9A69"/>
+  <path d="M402 330 C384 306 362 316 372 338 C382 354 398 346 402 330 Z" fill="#7FA878"/>
+  <g fill="#4A3C35" opacity="0.72">
+    <circle cx="428" cy="340" r="2.8"/><circle cx="468" cy="348" r="2.5"/>
+    <circle cx="442" cy="392" r="3"/><circle cx="476" cy="382" r="2.5"/>
+    <circle cx="412" cy="378" r="2.8"/><circle cx="456" cy="326" r="2.4"/>
+    <circle cx="492" cy="368" r="2.6"/><circle cx="395" cy="355" r="2.5"/>
+  </g>
+  <!-- Silver fork -->
+  <path d="M742 570 L742 355 M730 355 L730 295 M742 355 L742 290 M754 355 L754 295 M730 355 Q742 372 754 355" stroke="#B6AFA8" stroke-width="7" stroke-linecap="round" fill="none"/>
+  <text x="38" y="644" font-family="monospace" font-size="22" fill="#E47D55" opacity="0.72" letter-spacing="2">'26 03 24</text>
+</svg>

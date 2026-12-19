@@ -209,7 +209,15 @@ export const App: React.FC = () => {
     visionRecognize: boolean;
     notePolish: boolean;
     meetupVote: boolean;
-  }>({ visionRecognize: true, notePolish: true, meetupVote: true });
+    coverImage: boolean;
+    coverImageHost: string;
+  }>({
+    visionRecognize: true,
+    notePolish: true,
+    meetupVote: true,
+    coverImage: false,
+    coverImageHost: 'xuseny.online',
+  });
   const [serverVersionHint, setServerVersionHint] = useState<string | null>(null);
   const [spaceGenTick, setSpaceGenTick] = useState(() => getSessionGen());
   const [selectedEntry, setSelectedEntry] = useState<NoodleEntry | null>(null);
@@ -543,6 +551,8 @@ export const App: React.FC = () => {
               visionRecognize: h.capabilities?.visionRecognize ?? true,
               notePolish: h.capabilities?.notePolish ?? true,
               meetupVote: h.capabilities?.meetupVote ?? true,
+              coverImage: h.capabilities?.coverImage ?? false,
+              coverImageHost: h.capabilities?.coverImageHost || 'xuseny.online',
             });
             const srvVer = (h.appVersion || h.protocolVersion || '').trim();
             if (srvVer) {
@@ -1308,6 +1318,8 @@ export const App: React.FC = () => {
             token={cloudSession && !cloudSession.sessionLocked ? cloudSession.token : undefined}
             visionEnabled={serverCapabilities.visionRecognize}
             notePolishEnabled={serverCapabilities.notePolish}
+            coverImageEnabled={serverCapabilities.coverImage}
+            coverImageHost={serverCapabilities.coverImageHost}
             sessionGen={spaceGenTick}
             initialExpandDetails={formExpandDetails}
             initialFocusSection={formFocusSection}

@@ -1,0 +1,89 @@
+# MenNote v4.1.0 发布说明（F9 · 画一碗面 · 首页插画封面）
+
+- **分支**：`release/v4.1`（基于 `main` / `v4.0.0` `bd350c8`）
+- **协议 / 应用版本**：`protocolVersion: "4.1"` / `appVersion: "4.1.0"`
+- **状态**：代码、迁移、自动化测试（85/85）与本地 `ego-browser` UI 走查已完成；**线上生产尚未合并/部署**，待配置 `IMAGE_API_KEY` 与完成实拍图联调验收后再发布。
+
+---
+
+## 1. 核心功能与变更清单
+
+### 1.1 前端体验（F9）
+- **`src/components/CoverArtSheet.tsx`**（新增）：
+  - 与「帮我认面」完全分离的第三方授权记录（`men-note:cover-art-consent:v1`），按 `serviceHost` 存储，切换网关域名时重新提示；
+  - 默认参考 `photos[0]`，多图支持任选 1 张参考且**不改变相册顺序**；
+  - 复用 `prepareSanitizedVisionCopy` 清理 EXIF/GPS 并缩放至 ≤1200px / ≤2.5MB，提供「整张图 / 聚焦中心面碗 / 上半碗 / 下半碗」裁剪预设，兼容本地 `data:` 与云端受保护 `/api/uploads/*` 图片；
+  - 明确告知「仅将这张照片的处理副本发给 `<host>`，用来画封面」，不附带日记、位置、账户或其他照片；
+  - 支持「正在画这碗面…」90 秒非阻塞等待（可收起继续填表 / 取消生成 / 防重复提交 / 切图与切账号自动丢弃过期结果）；
+  - 结果页提供「并排对照 / 插画原图 / 实拍参考」切换及 **手账流 16:11**、**拍立得 1:1** 真实卡片裁切预览，便于核查碗沿与浇头是否完整；
+  - 「再画一张」需先经过内联额度提醒确认；仅点击「设为首页封面」并保存手账后才更新首页封面。
+- **`src/components/EntryFormSheet.tsx`**：
+  - 选图压缩后在「帮我认面」旁展示「生成插画封面 / 调整插画封面」；
+  - 已保存插画时展示状态条，支持一键「恢复实拍封面 / 用插画封面」，无需重新生成；
+  - 删除当前插画的来源照片时，弹出内联确认是否一并移除关联插画；
+  - **顺带修复 P0 层级 Bug**：将外层容器从 `z-50` 提升至 `z-[55]`（此前与位于其后的 `EntryDetailView` 同为 `z-50`，从详情页点「编辑」时表单与子弹窗会被压在详情页下方）。
+- **`src/components/NoodleCard.tsx` & `src/components/AuthImage.tsx`**：
+  - `NoodleCard` 在「手账流」与「拍立得」视图中优先展示已采用的插画，保留评分与印章，**不叠加 `film-filter` 胶片滤镜**、**不显示 `1 / N` 实拍角标**；
+  - `AuthImage` 新增 `onMediaError` 回调（以 ref 持有避免重复请求），插画缺失或加载失败时自动按 `coverArt -> photos[0] -> 无图样式` 逐级回退；
+  - 点开详情页仍按原序展示完整实拍 `photos[]`。
+- **`src/components/EntryDetailView.tsx`**：
+  - 顺带优化示例手账提示条换行，避免 `"份"` 单字孤立换行。
+- **数据同步与备份**：
+  - `src/types/noodle.ts`、`src/services/sync.ts`、`src/utils/backup.ts`、`src/utils/image.ts`、`src/services/api.ts` 新增私密字段 `coverArt`、`coverArtSource`、`coverMode: 'photo' | 'illustration'`，不占用 4 张实拍名额，不流入公开评价、面历、报告或海报；
+  - Sync v2 自动将内联 `coverArt` 私有上传至 `/api/uploads` 并在照片替换后重映射 `coverArtSource`；ZIP 备份独立打包与恢复 `coverArt`。
+
+### 1.2 双端后端与数据库（Worker D1 + Node 22 SQLite）
+- **新增增量迁移**：`worker/migrations/0007_v41_cover_art.sql`（向 `entries` 追加 `cover_art`、`cover_art_source`、`cover_mode` 三列）。
+- **新增接口**：`POST /api/ai/cover-image`（`worker/src/ai/coverImage.ts`、`server/src/v41.ts`）：
+  - 统一 `multipart/form-data` 调用 `${IMAGE_BASE_URL}/images/edits`（默认 `https://xuseny.online/v1`，`model=gpt-image-2`，`size=1024x1024`，`quality=low`，`n=1`），服务端固定示例画风提示词；
+  - **严禁回退 `/images/generations`**，**严禁自动重试**；
+  - 超时 90s，单用户并发锁 + `requestId` 去重，每日额度（登录 12 / 匿名 4，失败自动退回额度）；
+  - 输出 Base64 严格解码、魔数校验（PNG/JPEG/WebP）与尺寸校验（256–4096px），日志仅输出 `{ requestId, status, durationMs }`。
+- **Sync v2 与回收站清理**：`worker/src/syncV2.ts`、`server/src/v34.ts` 同步读写三列，并在 `purge` 及过期回收站清理时将三列置 `NULL`；`initV34SchemaNode` 同步补齐 `cover_art` / `cover_art_source` / `cover_mode` 列以兼容旧测试与独立启动。
+- **健康检查**：`/api/health` 返回 `capabilities.coverImage` 与 `capabilities.coverImageHost`（未配置 `IMAGE_API_KEY` 或显式 `IMAGE_ENABLED=false` 时为 `false`，接口返回 `503 IMAGE_DISABLED`）。
+
+---
+
+## 2. 环境变量与 Cloudflare Secret 配置
+
+> 请勿将 `IMAGE_API_KEY` 写入前端代码、Git 仓库或与 `AI_API_KEY` 混用。
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `IMAGE_API_KEY` | *(必填，空则关闭功能)* | 生图服务独立密钥，通过 `npx wrangler secret put IMAGE_API_KEY` 或容器环境变量注入 |
+| `IMAGE_ENABLED` | 开启（有密钥时） | 设为 `false` / `0` / `off` 可随时紧急熔断，不影响记面与识面 |
+| `IMAGE_BASE_URL` | `https://xuseny.online/v1` | 图生图网关地址（支持按服务域名变更自动重新触发用户授权） |
+| `IMAGE_MODEL` | `gpt-image-2` | 模型标识 |
+| `IMAGE_QUALITY` | `low` | 生成质量档位 |
+
+---
+
+## 3. 验证记录
+
+- **类型检查**：`pnpm typecheck`（前端 + Worker + Node Server）通过。
+- **自动化测试**：`pnpm test` **13 个测试文件 / 85 项测试全部通过**（含新增 `tests/v41-cover-image.test.ts` 15 项：二进制魔数/尺寸、双端开关与参数契约、零回退零重试、损坏/过小输出拦截、并发锁/去重/限额/失败退额、SQLite Sync v2 往返与隐私隔离、ZIP 备份往返）。
+- **构建与迁移检查**：`pnpm build`、`pnpm build:server` 及 `0007_v41_cover_art.sql` SQLite 内存执行检查通过。
+- **浏览器 QA 与视觉走查**（本地 mock `/api/ai/cover-image` 返回 `docs/cover-art/ramen-edit-test.png`）：
+  - 320 / 390 / 430px 宽度下 `EntryFormSheet`、`CoverArtSheet` 全部零水平溢出；
+  - 发现并修复了 `EntryFormSheet` 被 `EntryDetailView` 遮挡的 P0 层级 Bug；
+  - 验证授权弹窗、16:11 / 1:1 真实卡片裁切预览、重画额度提醒、首页双视图插画渲染（无 `film-filter` 与 `1/N` 角标）及详情页原图保留；
+  - 注：`ramen-edit-test.png` 在 `16:11` 居中裁切下碗沿接近上边界（与 PRD §5.4 记录一致），上线前请以真实拍照面碗验证默认提示词留白效果。
+
+---
+
+## 4. 上线与回滚步骤
+
+### 上线前确认
+1. 配置 Cloudflare Worker Secret：
+   ```bash
+   npx wrangler secret put IMAGE_API_KEY
+   ```
+2. 执行 D1 备份并应用纯增量迁移 `0007_v41_cover_art.sql`：
+   ```bash
+   pnpm db:migrate:remote
+   ```
+3. 使用真实拍照样本完成 PRD §3.7 三组验收（拉面/意面/泡面 + 清汤牛肉面/葱油拌面、4 图第 3 张生成与同步回看、异常兜底），确认效果达标后再合并 `release/v4.1` → `main` 并部署。
+
+### 快速回滚
+- **仅关闭生图功能（秒级）**：设置 `IMAGE_ENABLED=false` 并重启/重新部署 Worker；已生成的插画与实拍记录不受影响。
+- **应用版本回滚**：回滚至 `v4.0.0`（`bd350c8`）。因 `0007_v41_cover_art.sql` 为纯可空增量列，无需回滚数据库结构。

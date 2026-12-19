@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Palette,
   Plus,
   RotateCcw,
   ShieldCheck,
@@ -66,6 +67,7 @@ import {
 } from '../utils/shopIndex';
 import { AuthImage } from './AuthImage';
 import { BowlRatingInput } from './BowlRatingInput';
+import { CoverArtSheet } from './CoverArtSheet';
 import { CategoryArtIcon, RubberStamp, WeatherArtIcon } from './icons/NoodleIcons';
 import { VisionPhotoSheet, type VisionApplySelection } from './VisionPhotoSheet';
 
@@ -121,6 +123,8 @@ interface EntryFormSheetProps {
   token?: string;
   visionEnabled?: boolean;
   notePolishEnabled?: boolean;
+  coverImageEnabled?: boolean;
+  coverImageHost?: string;
   sessionGen?: number;
   initialExpandDetails?: boolean;
   initialFocusSection?: 'note' | 'origin' | 'time';
@@ -211,6 +215,8 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   token,
   visionEnabled = true,
   notePolishEnabled = true,
+  coverImageEnabled = false,
+  coverImageHost = 'xuseny.online',
   sessionGen,
   initialExpandDetails = false,
   initialFocusSection,
@@ -249,6 +255,11 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
   const [photoDates, setPhotoDates] = useState<Array<{ date: string; time?: string } | null>>([]);
   const [dismissedExifDate, setDismissedExifDate] = useState<string | null>(null);
   const [useFilmFilter, setUseFilmFilter] = useState(true);
+  const [coverArt, setCoverArt] = useState<string | undefined>(undefined);
+  const [coverArtSource, setCoverArtSource] = useState<string | undefined>(undefined);
+  const [coverMode, setCoverMode] = useState<'photo' | 'illustration'>('photo');
+  const [coverSheetOpen, setCoverSheetOpen] = useState(false);
+  const [pendingDeletePhotoIdx, setPendingDeletePhotoIdx] = useState<number | null>(null);
   const [poiId, setPoiId] = useState<string | undefined>(undefined);
   const [shopAddress, setShopAddress] = useState<string | undefined>(undefined);
   const [shopCity, setShopCity] = useState<string>('');
@@ -327,6 +338,8 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setPendingDraft(null);
     setDraftQuotaWarning(false);
     setVisionOpen(false);
+    setCoverSheetOpen(false);
+    setPendingDeletePhotoIdx(null);
     setPolishPreview(null);
     setPolishError(null);
     setNoteBeforePolish(null);
@@ -353,6 +366,13 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
       setPhotos(editingEntry.photos);
       setPhotoDates(editingEntry.photos.map(() => null));
       setUseFilmFilter(editingEntry.useFilmFilter);
+      setCoverArt(editingEntry.coverArt);
+      setCoverArtSource(editingEntry.coverArtSource);
+      setCoverMode(
+        editingEntry.coverMode === 'illustration' && editingEntry.coverArt
+          ? 'illustration'
+          : 'photo'
+      );
       setPoiId(editingEntry.poiId);
       setShopAddress(editingEntry.shopAddress);
       setShopCity(extractCityLabel(editingEntry.shopCity, editingEntry.shopAddress));
@@ -411,6 +431,9 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setPhotos([]);
     setPhotoDates([]);
     setUseFilmFilter(true);
+    setCoverArt(undefined);
+    setCoverArtSource(undefined);
+    setCoverMode('photo');
     setPoiId(prefill?.poiId);
     setShopAddress(prefill?.shopAddress);
     setShopCity(extractCityLabel(prefill?.shopCity, prefill?.shopAddress));
@@ -473,6 +496,9 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
           companion,
           note,
           photos: includePhotos ? photos : [],
+          coverArt: includePhotos ? coverArt : undefined,
+          coverArtSource: includePhotos ? coverArtSource : undefined,
+          coverMode: includePhotos && coverArt ? coverMode : undefined,
           useFilmFilter,
           poiId,
           shopAddress,
@@ -509,6 +535,9 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
       companion,
       note,
       photos,
+      coverArt,
+      coverArtSource,
+      coverMode,
       useFilmFilter,
       poiId,
       shopAddress,
@@ -704,6 +733,11 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     if (d.photos) setPhotos(d.photos);
     if (pendingDraft.photoDates) setPhotoDates(pendingDraft.photoDates);
     if (typeof d.useFilmFilter === 'boolean') setUseFilmFilter(d.useFilmFilter);
+    if (d.coverArt) {
+      setCoverArt(d.coverArt);
+      setCoverArtSource(d.coverArtSource);
+      setCoverMode(d.coverMode === 'illustration' ? 'illustration' : 'photo');
+    }
     if (d.poiId) setPoiId(d.poiId);
     if (d.shopAddress) setShopAddress(d.shopAddress);
     if (d.shopCity) setShopCity(d.shopCity);
@@ -767,9 +801,24 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     });
   };
 
-  const removePhoto = (idx: number) => {
+  const performRemovePhoto = (idx: number, removeLinkedIllustration: boolean) => {
     setPhotos((prev) => prev.filter((_, i) => i !== idx));
     setPhotoDates((prev) => prev.filter((_, i) => i !== idx));
+    if (removeLinkedIllustration) {
+      setCoverArt(undefined);
+      setCoverArtSource(undefined);
+      setCoverMode('photo');
+    }
+    setPendingDeletePhotoIdx(null);
+  };
+
+  const removePhoto = (idx: number) => {
+    const targetSrc = photos[idx];
+    if (coverArt && coverArtSource && targetSrc && coverArtSource === targetSrc) {
+      setPendingDeletePhotoIdx(idx);
+      return;
+    }
+    performRemovePhoto(idx, false);
   };
 
   const handleApplyVisionSuggestions = (selection: VisionApplySelection) => {
@@ -997,6 +1046,9 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         note: note.trim(),
         photos,
         useFilmFilter,
+        coverArt,
+        coverArtSource: coverArt ? coverArtSource : undefined,
+        coverMode: coverArt ? coverMode : 'photo',
         poiId: isHomemade ? undefined : poiId,
         shopAddress: isHomemade ? undefined : shopAddress,
         shopCity: isHomemade ? undefined : extractCityLabel(shopCity, shopAddress) || undefined,
@@ -1034,7 +1086,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-center bg-[#3B2F2A]/35 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[55] flex justify-center bg-[#3B2F2A]/35 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label={editingEntry ? '编辑吃面记录' : '记一碗新面'}
@@ -1251,26 +1303,108 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
               </div>
             )}
 
-            {/* Opt-in AI Vision Trigger: ONLY appears AFTER >=1 photo is selected (PRD §6.1 & §6.2) */}
+            {/* Delete linked cover-art source photo confirmation */}
+            {pendingDeletePhotoIdx !== null && (
+              <div className="rounded-2xl bg-[#FDF6E3] border border-[#EFE0B3] px-3 py-2.5 space-y-2 text-[11.5px] text-[#7D5718]">
+                <p>
+                  第 {pendingDeletePhotoIdx + 1} 张照片是当前插画封面的参考图，删除时是否一并移除关联插画？
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => performRemovePhoto(pendingDeletePhotoIdx, true)}
+                    className="rounded-full bg-[#C65B32] px-3 py-1 text-[11px] font-bold text-white"
+                  >
+                    一并移除插画
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => performRemovePhoto(pendingDeletePhotoIdx, false)}
+                    className="rounded-full bg-white border border-[#DFD2C0] px-3 py-1 text-[11px] font-medium text-[#6B5B53]"
+                  >
+                    仅删照片
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeletePhotoIdx(null)}
+                    className="rounded-full px-2.5 py-1 text-[11px] text-[#8C7C72]"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Adopted cover illustration quick status strip */}
+            {coverArt && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#EEF4EE] border border-[#CBE0CD] px-3 py-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setCoverSheetOpen(true)}
+                    className="relative w-10 h-10 rounded-lg overflow-hidden border border-[#CBE0CD] shrink-0 bg-[#FAF6F0]"
+                    title="预览插画封面"
+                  >
+                    <AuthImage
+                      src={coverMode === 'illustration' ? coverArt : photos[0] || coverArt}
+                      alt="当前首页封面缩略图"
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                  <div className="min-w-0">
+                    <p className="text-[11.5px] font-bold text-[#3B5F40] truncate">
+                      {coverMode === 'illustration' ? '首页封面：插画封面' : '首页封面：实拍封面'}
+                    </p>
+                    <p className="text-[10.5px] text-[#5C7A60] truncate">
+                      {coverMode === 'illustration'
+                        ? '点开详情仍保留完整实拍相册'
+                        : '已保留生成的插画，可随时切回'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCoverMode((m) => (m === 'illustration' ? 'photo' : 'illustration'))
+                  }
+                  className="shrink-0 whitespace-nowrap rounded-full bg-white border border-[#CBE0CD] px-2.5 py-1 text-[11px] font-bold text-[#4D7452]"
+                >
+                  {coverMode === 'illustration' ? '恢复实拍封面' : '用插画封面'}
+                </button>
+              </div>
+            )}
+
+            {/* Opt-in AI Helpers: ONLY appear AFTER >=1 photo is selected */}
             {photos.length > 0 && (
-              <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFF6F0] border border-[#F2D2C0] px-3 py-2">
+              <div className="rounded-2xl bg-[#FFF6F0] border border-[#F2D2C0] px-3 py-2.5 space-y-2">
                 <div className="min-w-0">
                   <p className="text-[11.5px] font-bold text-[#3B2F2A]">
                     已存本机预览 · 不会自动上传
                   </p>
                   <p className="text-[10.5px] text-[#8C7C72]">
-                    可单选 1 张脱敏图让 AI 给出面名、品类与配料参考
+                    可单选 1 张处理副本，让 AI 帮认面或画同风格首页插画
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setVisionOpen(true)}
-                  disabled={compressing}
-                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#E47D55] px-3 py-1.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-transform disabled:opacity-50"
-                >
-                  <Sparkles size={13} />
-                  帮我认面
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisionOpen(true)}
+                    disabled={compressing}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#E47D55] px-3 py-1.5 text-xs font-bold text-white shadow-xs active:scale-95 transition-transform disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Sparkles size={13} />
+                    帮我认面
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoverSheetOpen(true)}
+                    disabled={compressing}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#E47D55]/60 px-3 py-1.5 text-xs font-bold text-[#C65B32] shadow-xs active:scale-95 transition-transform disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Palette size={13} />
+                    {coverArt ? '调整插画封面' : '生成插画封面'}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2315,6 +2449,30 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
         sessionGen={liveSessionGen}
         onClose={() => setVisionOpen(false)}
         onApplySuggestions={handleApplyVisionSuggestions}
+      />
+
+      {/* Opt-in Illustrated Home Cover Sheet (v4.1 F9) */}
+      <CoverArtSheet
+        open={coverSheetOpen}
+        photos={photos}
+        token={token}
+        coverImageEnabled={coverImageEnabled}
+        serviceHost={coverImageHost}
+        existingCoverArt={coverArt}
+        existingCoverSource={coverArtSource}
+        existingCoverMode={coverMode}
+        previewScore={overallScore}
+        previewStamp={stamp}
+        sessionGen={liveSessionGen}
+        onClose={() => setCoverSheetOpen(false)}
+        onAdoptCover={({ coverArt: nextArt, coverArtSource: nextSource }) => {
+          setCoverArt(nextArt);
+          setCoverArtSource(nextSource);
+          setCoverMode('illustration');
+        }}
+        onRestorePhotoCover={() => {
+          setCoverMode('photo');
+        }}
       />
     </div>
   );

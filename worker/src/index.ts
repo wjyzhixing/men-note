@@ -17,6 +17,12 @@ import {
   type VisionRecognizePayload,
 } from './ai/vision';
 import {
+  getCoverImageHost,
+  handleCoverImageGenerate,
+  isCoverImageServiceEnabled,
+  type CoverImageRequestPayload,
+} from './ai/coverImage';
+import {
   aggregatePlaceStatsFromD1,
   maskNickname,
   matchAmapPoi,
@@ -90,8 +96,8 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-worker',
-    protocolVersion: '4.0',
-    appVersion: '4.0.0',
+    protocolVersion: '4.1',
+    appVersion: '4.1.0',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -104,6 +110,8 @@ app.get('/api/health', (c) => {
       timeJournal: true,
       visionRecognize: isVisionServiceEnabled(c.env),
       notePolish: isNotePolishEnabled(c.env),
+      coverImage: isCoverImageServiceEnabled(c.env),
+      coverImageHost: getCoverImageHost(c.env),
       tasteProfile: true,
       meetupVote: isMeetupFeatureEnabled(c.env.MEETUP_ENABLED),
       passport: true,
@@ -610,6 +618,18 @@ app.post('/api/ai/polish-note', async (c) => {
   const body = await c.req.json<NotePolishPayload>().catch(() => null);
   const res = await handleNotePolish(c.env, body);
   return c.json(res.body, res.status as 200 | 400);
+});
+
+// --- v4.1 F9 Opt-in Illustrated Home Cover (single photo -> demo style SVG-like illustration) ---
+app.post('/api/ai/cover-image', async (c) => {
+  const body = await c.req.json<CoverImageRequestPayload>().catch(() => null);
+  const resolvedAuth = await resolveSessionUser(c.env.DB, c.req.header('Authorization')).catch(
+    () => null
+  );
+  const callerIp = c.req.header('CF-Connecting-IP') || 'anon';
+  const callerKey = resolvedAuth ? `u:${resolvedAuth.user.id}` : `ip:${callerIp}`;
+  const res = await handleCoverImageGenerate(c.env, callerKey, Boolean(resolvedAuth), body);
+  return c.json(res.body, res.status as 200 | 400 | 409 | 413 | 429 | 502 | 503 | 504);
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {

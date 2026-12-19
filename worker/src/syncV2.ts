@@ -42,6 +42,9 @@ interface EntryDbRow {
   noodle_style: string | null;
   explicit_score: number | null;
   explicit_category: number | null;
+  cover_art: string | null;
+  cover_art_source: string | null;
+  cover_mode: string | null;
   is_public_review: number | null;
   server_version: number | null;
   change_seq: number | null;
@@ -171,6 +174,10 @@ export function rowToEntryPayload(r: EntryDbRow): SyncEntryPayload {
       r.explicit_score === 1 ? true : r.explicit_score === 0 ? false : undefined,
     explicitCategory:
       r.explicit_category === 1 ? true : r.explicit_category === 0 ? false : undefined,
+    coverArt: r.cover_art ?? undefined,
+    coverArtSource: r.cover_art_source ?? undefined,
+    coverMode:
+      r.cover_mode === 'illustration' || r.cover_mode === 'photo' ? r.cover_mode : undefined,
     isPublicReview: r.is_public_review === 1,
     serverVersion: r.server_version ?? 1,
     changeSeq: r.change_seq ?? 0,
@@ -266,7 +273,8 @@ async function purgeExpiredTrash(env: WorkerBindings, userId: string, now: numbe
     await env.DB.prepare(
       `UPDATE entries
        SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-           note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
+           note = '', next_order_reminder = NULL, photos_json = '[]',
+           cover_art = NULL, cover_art_source = NULL, cover_mode = NULL, is_public_review = 0,
            server_version = ?, change_seq = ?, updated_at = ?
        WHERE user_id = ? AND id = ?`
     )
@@ -432,9 +440,10 @@ export async function processSyncV2(
             use_film_filter, poi_id, shop_address, shop_lat, shop_lng,
             shop_city, eaten_time, portion_size, next_order_reminder, reminder_scope, custom_shop_key,
             noodle_origin, noodle_style, explicit_score, explicit_category,
+            cover_art, cover_art_source, cover_mode,
             is_public_review, server_version, change_seq, trashed_at, purge_after,
             created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             noodle_name = excluded.noodle_name,
             shop_name = excluded.shop_name,
@@ -466,6 +475,9 @@ export async function processSyncV2(
             noodle_style = excluded.noodle_style,
             explicit_score = excluded.explicit_score,
             explicit_category = excluded.explicit_category,
+            cover_art = excluded.cover_art,
+            cover_art_source = excluded.cover_art_source,
+            cover_mode = excluded.cover_mode,
             server_version = excluded.server_version,
             change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at,
@@ -506,6 +518,9 @@ export async function processSyncV2(
             item.noodleStyle ?? null,
             typeof item.explicitScore === 'boolean' ? (item.explicitScore ? 1 : 0) : null,
             typeof item.explicitCategory === 'boolean' ? (item.explicitCategory ? 1 : 0) : null,
+            item.coverArt ?? null,
+            item.coverArtSource ?? null,
+            item.coverMode === 'illustration' || item.coverMode === 'photo' ? item.coverMode : null,
             nextVer,
             seq,
             item.trashedAt ?? null,

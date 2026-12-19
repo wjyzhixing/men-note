@@ -494,6 +494,23 @@ export function apiPolishNote(
   );
 }
 
+// --- v4.1 F9 Opt-in Illustrated Home Cover ---
+export function apiGenerateCoverImage(
+  payload: { requestId: string; imageDataUrl: string },
+  token?: string,
+  signal?: AbortSignal
+): Promise<import('../types/noodle').CoverImageGenerateResult> {
+  return apiRequest(
+    '/api/ai/cover-image',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    },
+    token
+  );
+}
+
 // --- v4.0 F6 Taste Preferences Sync ---
 export function apiGetTastePrefs(
   token: string

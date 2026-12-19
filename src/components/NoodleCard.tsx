@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Home, MapPin } from 'lucide-react';
 import {
   CATEGORY_MAP,
@@ -30,7 +30,29 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
 }) => {
   const cat = CATEGORY_MAP[entry.category];
   const revisit = REVISIT_META[entry.revisit];
-  const coverPhoto = entry.photos[0];
+  const [coverArtFailed, setCoverArtFailed] = useState(false);
+  const [photoFailed, setPhotoFailed] = useState(false);
+
+  useEffect(() => {
+    setCoverArtFailed(false);
+  }, [entry.coverArt]);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [entry.photos[0]]);
+
+  const useIllustration = Boolean(
+    entry.coverMode === 'illustration' && entry.coverArt && !coverArtFailed
+  );
+  const fallbackPhoto = entry.photos[0] && !photoFailed ? entry.photos[0] : undefined;
+  const coverPhoto = useIllustration ? entry.coverArt : fallbackPhoto;
+  const handleCoverError = useCallback(() => {
+    if (useIllustration) {
+      setCoverArtFailed(true);
+    } else {
+      setPhotoFailed(true);
+    }
+  }, [useIllustration]);
   const tapeClass = TAPE_CLASSES[index % TAPE_CLASSES.length];
   const tapeAngle = index % 2 === 0 ? '-rotate-2' : 'rotate-2';
 
@@ -48,8 +70,9 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
               src={coverPhoto}
               alt={entry.noodleName}
               className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${
-                entry.useFilmFilter ? 'film-filter' : ''
+                !useIllustration && entry.useFilmFilter ? 'film-filter' : ''
               }`}
+              onMediaError={handleCoverError}
               loading="lazy"
             />
           ) : (
@@ -134,11 +157,12 @@ export const NoodleCard: React.FC<NoodleCardProps> = ({
               src={coverPhoto}
               alt={entry.noodleName}
               className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02] ${
-                entry.useFilmFilter ? 'film-filter' : ''
+                !useIllustration && entry.useFilmFilter ? 'film-filter' : ''
               }`}
+              onMediaError={handleCoverError}
               loading="lazy"
             />
-            {entry.photos.length > 1 && (
+            {!useIllustration && entry.photos.length > 1 && (
               <span className="absolute top-2.5 right-2.5 rounded-full bg-[#3B2F2A]/65 text-[#FFFDF9] px-2 py-0.5 text-[10px] backdrop-blur-sm">
                 1 / {entry.photos.length}
               </span>

@@ -76,8 +76,12 @@ async function uploadPendingPhotosSafely(
 ): Promise<NoodleEntry | null> {
   const storageKey = makeStorageKey(spaceId, entryId);
   const initial = await db.spaceEntries.get(storageKey);
-  if (!initial || initial.deletedAt || !initial.photos.some(isUploadableInlinePhoto)) {
-    return initial ?? null;
+  if (!initial || initial.deletedAt) return initial ?? null;
+
+  const hasInlinePhotos = initial.photos.some(isUploadableInlinePhoto);
+  const hasInlineCoverArt = Boolean(initial.coverArt && isUploadableInlinePhoto(initial.coverArt));
+  if (!hasInlinePhotos && !hasInlineCoverArt) {
+    return initial;
   }
 
   const inlinePhotos = initial.photos.filter(isUploadableInlinePhoto);
@@ -100,6 +104,30 @@ async function uploadPendingPhotosSafely(
       await db.spaceEntries.put({
         ...latest,
         photos: nextPhotos,
+        // Keep coverArtSource aligned after the referenced photo moves to /api/uploads/:id
+        coverArtSource: latest.coverArtSource === dataUrl ? uploaded.url : latest.coverArtSource,
+      });
+    });
+  }
+
+  // Upload private v4.1 illustrated cover separately (never enters photos[]!)
+  const afterPhotos = await db.spaceEntries.get(storageKey);
+  if (afterPhotos?.coverArt && isUploadableInlinePhoto(afterPhotos.coverArt)) {
+    const coverDataUrl = afterPhotos.coverArt;
+    if (getSessionGen() !== expectedGen || getActiveSpaceId() !== spaceId) {
+      return null;
+    }
+    const uploadedCover = await apiUploadDataUrl(token, coverDataUrl);
+    if (getSessionGen() !== expectedGen || getActiveSpaceId() !== spaceId) {
+      return null;
+    }
+    await db.transaction('rw', [db.spaceEntries], async () => {
+      const latest = await db.spaceEntries.get(storageKey);
+      if (!latest || latest.deletedAt) return;
+      if (latest.coverArt !== coverDataUrl) return;
+      await db.spaceEntries.put({
+        ...latest,
+        coverArt: uploadedCover.url,
       });
     });
   }

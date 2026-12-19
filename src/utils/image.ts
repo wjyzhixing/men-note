@@ -145,6 +145,42 @@ export async function prepareSanitizedVisionCopy(
   };
 }
 
+/**
+ * Optimizes a generated 1024x1024 illustration cover for fast IndexedDB / D1 storage
+ * while keeping crisp pastel SVG-like edges (JPEG q=0.90 if PNG exceeds ~480KB).
+ */
+export async function optimizeCoverArtForStorage(dataUrl: string): Promise<string> {
+  const bytes = estimateDataUrlBytes(dataUrl);
+  if (bytes > 0 && bytes <= 480 * 1024 && !dataUrl.startsWith('data:image/png')) {
+    return dataUrl;
+  }
+  if (bytes > 0 && bytes <= 350 * 1024) {
+    return dataUrl;
+  }
+  const img = await loadImage(dataUrl);
+  const maxDim = 1024;
+  let outW = img.naturalWidth || maxDim;
+  let outH = img.naturalHeight || maxDim;
+  if (outW > maxDim || outH > maxDim) {
+    if (outW >= outH) {
+      outH = Math.max(1, Math.round((outH * maxDim) / outW));
+      outW = maxDim;
+    } else {
+      outW = Math.max(1, Math.round((outW * maxDim) / outH));
+      outH = maxDim;
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+  ctx.fillStyle = '#FAF6F0';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(img, 0, 0, outW, outH);
+  return canvas.toDataURL('image/jpeg', 0.9);
+}
+
 export function dataUrlToBlob(dataUrl: string): Blob {
   const [meta, content] = dataUrl.split(',');
   const mimeMatch = meta.match(/:(.*?);/);

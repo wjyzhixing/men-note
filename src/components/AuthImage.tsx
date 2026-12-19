@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { resolveApiUrl } from '../services/api';
 import { isProtectedUploadUrl, resolveAuthorizedMediaUrl } from '../utils/authMedia';
 
 interface AuthImageProps extends Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src'> {
   src?: string;
   fallbackText?: string;
+  onMediaError?: () => void;
 }
 
 export const AuthImage: React.FC<AuthImageProps> = ({
@@ -12,9 +13,12 @@ export const AuthImage: React.FC<AuthImageProps> = ({
   alt = '',
   className = '',
   fallbackText = '照片暂不可用',
+  onMediaError,
   ...rest
 }) => {
   const needsAuth = Boolean(src && isProtectedUploadUrl(src));
+  const onMediaErrorRef = useRef(onMediaError);
+  onMediaErrorRef.current = onMediaError;
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
     if (!src) return null;
     if (src.startsWith('data:') || src.startsWith('blob:')) return src;
@@ -46,6 +50,7 @@ export const AuthImage: React.FC<AuthImageProps> = ({
         setResolvedSrc(url);
       } else {
         setFailed(true);
+        onMediaErrorRef.current?.();
       }
     });
 
@@ -74,7 +79,10 @@ export const AuthImage: React.FC<AuthImageProps> = ({
       src={resolvedSrc}
       alt={alt}
       className={className}
-      onError={() => setFailed(true)}
+      onError={() => {
+        setFailed(true);
+        onMediaErrorRef.current?.();
+      }}
       {...rest}
     />
   );

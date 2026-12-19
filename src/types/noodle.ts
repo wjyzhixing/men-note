@@ -65,6 +65,10 @@ export interface NoodleEntry {
   noodleStyle?: string;
   explicitScore?: boolean;
   explicitCategory?: boolean;
+  /** v4.1 F9 private illustrated home cover (never stored inside photos[] or public reviews) */
+  coverArt?: string;
+  coverArtSource?: string;
+  coverMode?: 'photo' | 'illustration';
   /** Legacy v2-v3.2 flag; v3.4 uses separate PublicContribution records */
   isPublicReview?: boolean;
   /** Flagged on v3->v4 upgrade so user can review previously auto-shared entries */
@@ -344,6 +348,18 @@ export interface NotePolishResponse {
   notice: string;
 }
 
+export interface CoverImageGenerateResult {
+  requestId: string;
+  imageDataUrl: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  width: number;
+  height: number;
+  model: string;
+  host: string;
+  durationMs: number;
+  notice: string;
+}
+
 export interface ServerHealthCapabilities {
   protocolVersion: string;
   appVersion?: string;
@@ -358,6 +374,8 @@ export interface ServerHealthCapabilities {
     quickEntry?: boolean;
     visionRecognize?: boolean;
     notePolish?: boolean;
+    coverImage?: boolean;
+    coverImageHost?: string;
     timeJournal?: boolean;
     tasteProfile?: boolean;
     meetupVote?: boolean;

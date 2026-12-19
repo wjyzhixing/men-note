@@ -141,6 +141,14 @@ function sanitizeEntryForBackup(e: NoodleEntry): NoodleEntry {
     shopAddress: e.shopAddress,
     shopLat: e.shopLat,
     shopLng: e.shopLng,
+    shopCity: e.shopCity,
+    eatenTime: e.eatenTime,
+    portionSize: e.portionSize,
+    noodleOrigin: e.noodleOrigin,
+    noodleStyle: e.noodleStyle,
+    coverArt: e.coverArt,
+    coverArtSource: e.coverArtSource,
+    coverMode: e.coverMode,
     isPublicReview: false, // R1/R6: Backups always stay private upon restore
     trashedAt: e.trashedAt ?? null,
     purgeAfter: e.purgeAfter ?? null,
@@ -251,6 +259,43 @@ export async function buildFullZipBackup(options: {
       nextPhotos.push(mediaPath);
     }
     entry.photos = nextPhotos;
+
+    // v4.1 F9: Also pack private illustrated cover into deduplicated ZIP media
+    if (entry.coverArt && !entry.coverArt.startsWith('missing::')) {
+      processedPhotos += 1;
+      options.onProgress?.(`正在打包第 ${processedPhotos} 张插画封面…`);
+      let cBytes: Uint8Array | null = null;
+      let cType = 'image/png';
+      if (entry.coverArt.startsWith('data:image/')) {
+        const parsed = dataUrlToBytes(entry.coverArt);
+        if (parsed) {
+          cBytes = parsed.bytes;
+          cType = parsed.contentType;
+        }
+      } else {
+        const fetched = await fetchAuthorizedPhotoBlob(entry.coverArt, options.token);
+        if (fetched) {
+          cBytes = new Uint8Array(await fetched.blob.arrayBuffer());
+          cType = fetched.contentType;
+        }
+      }
+      if (!cBytes || cBytes.byteLength === 0) {
+        missingMedia.push({ entryId: entry.id, noodleName: `${entry.noodleName}（插画封面）`, url: entry.coverArt });
+        missingMediaRefs.push(`${entry.id}::coverArt::${entry.coverArt}`);
+        entry.coverArt = `missing::${entry.coverArt}`;
+      } else {
+        const hash = await sha256HexBytes(cBytes);
+        let mediaPath = mediaHashToPath.get(hash);
+        if (!mediaPath) {
+          const ext = mimeToExt(cType);
+          mediaPath = `media/${hash}.${ext}`;
+          mediaHashToPath.set(hash, mediaPath);
+          files[mediaPath] = cBytes;
+          checksums[mediaPath] = hash;
+        }
+        entry.coverArt = mediaPath;
+      }
+    }
   }
 
   const dataPayload: MenNoteZipData = {
@@ -462,6 +507,25 @@ export async function parseZipBackupBytes(rawBytes: Uint8Array): Promise<ParsedB
       }
     }
     entry.photos = restoredPhotos;
+
+    // v4.1 F9: Restore private illustrated cover from media/* if bundled
+    if (entry.coverArt) {
+      if (entry.coverArt.startsWith('media/')) {
+        const mediaBytes = unzipped[entry.coverArt];
+        if (mediaBytes && mediaBytes.byteLength > 0) {
+          const mime = extToMime(entry.coverArt);
+          entry.coverArt = `data:${mime};base64,${bytesToBase64(mediaBytes)}`;
+        } else {
+          missingMediaCount += 1;
+          entry.coverArt = undefined;
+          entry.coverMode = 'photo';
+        }
+      } else if (entry.coverArt.startsWith('missing::')) {
+        missingMediaCount += 1;
+        entry.coverArt = undefined;
+        entry.coverMode = 'photo';
+      }
+    }
   }
 
   return {

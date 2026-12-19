@@ -20,6 +20,11 @@ export interface WorkerBindings {
   VISION_BASE_URL?: string;
   VISION_API_KEY?: string;
   VISION_MODEL?: string;
+  IMAGE_ENABLED?: string;
+  IMAGE_BASE_URL?: string;
+  IMAGE_API_KEY?: string;
+  IMAGE_MODEL?: string;
+  IMAGE_QUALITY?: string;
   MEETUP_ENABLED?: string;
 }
 
@@ -67,6 +72,9 @@ export interface SyncEntryPayload {
   noodleStyle?: string;
   explicitScore?: boolean;
   explicitCategory?: boolean;
+  coverArt?: string;
+  coverArtSource?: string;
+  coverMode?: 'photo' | 'illustration';
   isPublicReview?: boolean;
   serverVersion?: number;
   changeSeq?: number;

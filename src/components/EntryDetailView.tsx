@@ -146,8 +146,9 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
 
           {entry.isSample && (
             <div className="rounded-2xl bg-[#FFF8EB] border border-[#F0D6A8] p-3 flex items-center justify-between gap-2 text-xs">
-              <div className="text-[#6B4B19] leading-snug">
-                <span className="font-bold">示例手账</span> · 不计入统计、云同步与备份
+              <div className="text-[#6B4B19] leading-snug min-w-0">
+                <span className="font-bold">示例手账</span>
+                <span className="block text-[10.5px] text-[#8B641E]">不计入统计、云同步与备份</span>
               </div>
               {onUseAsTemplate && (
                 <button
@@ -156,7 +157,7 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
                     onClose();
                     onUseAsTemplate(entry);
                   }}
-                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#C65B32] px-3 py-1.5 text-[11px] font-bold text-white"
+                  className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-full bg-[#C65B32] px-3 py-1.5 text-[11px] font-bold text-white"
                 >
                   <Sparkles size={12} />
                   用它作模板记一碗

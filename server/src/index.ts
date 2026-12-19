@@ -39,6 +39,13 @@ import {
   saveUserTastePrefsNode,
   voteMeetupNode,
 } from './v40.js';
+import {
+  getCoverImageHostNode,
+  handleCoverImageGenerateNode,
+  initV41SchemaNode,
+  isCoverImageEnabledNode,
+  type NodeCoverImageRequestPayload,
+} from './v41.js';
 
 interface AuthUser {
   id: string;
@@ -201,6 +208,7 @@ ensureColumn('wishes', 'lng', 'REAL');
 
 initV34SchemaNode(db, ensureColumn);
 initV40SchemaNode(db);
+initV41SchemaNode(db, ensureColumn);
 
 const TENCENT_LBS_KEY = process.env.TENCENT_LBS_KEY || '';
 const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || '';
@@ -220,6 +228,13 @@ const VISION_CONFIG = {
   AI_BASE_URL,
   AI_API_KEY,
   AI_MODEL,
+};
+const IMAGE_CONFIG = {
+  IMAGE_ENABLED: process.env.IMAGE_ENABLED,
+  IMAGE_BASE_URL: process.env.IMAGE_BASE_URL,
+  IMAGE_API_KEY: process.env.IMAGE_API_KEY,
+  IMAGE_MODEL: process.env.IMAGE_MODEL,
+  IMAGE_QUALITY: process.env.IMAGE_QUALITY,
 };
 const LBS_CACHE = new Map<string, { expiresAt: number; data: unknown }>();
 
@@ -591,8 +606,8 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-node',
-    protocolVersion: '4.0',
-    appVersion: '4.0.0',
+    protocolVersion: '4.1',
+    appVersion: '4.1.0',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -605,6 +620,8 @@ app.get('/api/health', (c) => {
       timeJournal: true,
       visionRecognize: isVisionEnabledNode(VISION_CONFIG),
       notePolish: Boolean(AI_BASE_URL && AI_API_KEY),
+      coverImage: isCoverImageEnabledNode(IMAGE_CONFIG),
+      coverImageHost: getCoverImageHostNode(IMAGE_CONFIG),
       tasteProfile: true,
       meetupVote: MEETUP_ENABLED,
       passport: true,
@@ -1764,6 +1781,22 @@ app.post('/api/ai/polish-note', async (c) => {
     .catch(() => null);
   const res = await handleNotePolishNode(VISION_CONFIG, body);
   return c.json(res.body, res.status as 200 | 400);
+});
+
+// v4.1 F9 Opt-in Illustrated Home Cover (Node parity)
+app.post('/api/ai/cover-image', async (c) => {
+  const body = await c.req.json<NodeCoverImageRequestPayload>().catch(() => null);
+  const currentUser = resolveOptionalUser(c.req.header('Authorization'));
+  const callerKey = currentUser
+    ? `u:${currentUser.id}`
+    : `ip:${c.req.header('x-forwarded-for') || 'local'}`;
+  const res = await handleCoverImageGenerateNode(
+    IMAGE_CONFIG,
+    callerKey,
+    Boolean(currentUser),
+    body
+  );
+  return c.json(res.body, res.status as 200 | 400 | 409 | 413 | 429 | 502 | 503 | 504);
 });
 
 app.get('/api/places/:poiId/reviews', async (c) => {

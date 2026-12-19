@@ -82,6 +82,9 @@ export function initV34SchemaNode(
   ensureColumn('entries', 'noodle_style', 'TEXT');
   ensureColumn('entries', 'explicit_score', 'INTEGER');
   ensureColumn('entries', 'explicit_category', 'INTEGER');
+  ensureColumn('entries', 'cover_art', 'TEXT');
+  ensureColumn('entries', 'cover_art_source', 'TEXT');
+  ensureColumn('entries', 'cover_mode', 'TEXT');
 
   ensureColumn('wishes', 'server_version', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('wishes', 'change_seq', 'INTEGER NOT NULL DEFAULT 0');
@@ -464,6 +467,12 @@ export function rowToEntryNode(r: Record<string, unknown>) {
       r.explicit_score === 1 ? true : r.explicit_score === 0 ? false : undefined,
     explicitCategory:
       r.explicit_category === 1 ? true : r.explicit_category === 0 ? false : undefined,
+    coverArt: r.cover_art ? String(r.cover_art) : undefined,
+    coverArtSource: r.cover_art_source ? String(r.cover_art_source) : undefined,
+    coverMode:
+      r.cover_mode === 'illustration' || r.cover_mode === 'photo'
+        ? (r.cover_mode as 'illustration' | 'photo')
+        : undefined,
     isPublicReview: Number(r.is_public_review ?? 0) === 1,
     serverVersion: Number(r.server_version ?? 1),
     changeSeq: Number(r.change_seq ?? 0),
@@ -546,7 +555,8 @@ export function processSyncV2Node(
     const seq = allocateNextSeqNode(db, user.id);
     db.prepare(
       `UPDATE entries SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-       note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
+       note = '', next_order_reminder = NULL, photos_json = '[]',
+       cover_art = NULL, cover_art_source = NULL, cover_mode = NULL, is_public_review = 0,
        server_version = ?, change_seq = ?, updated_at = ? WHERE user_id = ? AND id = ?`
     ).run(now, (e.server_version ?? 1) + 1, seq, now, user.id, e.id);
     revokeContributionNode(db, uploadsDir, user.id, e.id);
@@ -664,9 +674,10 @@ export function processSyncV2Node(
             use_film_filter, poi_id, shop_address, shop_lat, shop_lng,
             shop_city, eaten_time, portion_size, next_order_reminder, reminder_scope, custom_shop_key,
             noodle_origin, noodle_style, explicit_score, explicit_category,
+            cover_art, cover_art_source, cover_mode,
             is_public_review, server_version, change_seq, trashed_at, purge_after,
             created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)
           ON CONFLICT(user_id, id) DO UPDATE SET
             noodle_name = excluded.noodle_name, shop_name = excluded.shop_name,
             is_homemade = excluded.is_homemade, category = excluded.category,
@@ -681,6 +692,8 @@ export function processSyncV2Node(
             reminder_scope = excluded.reminder_scope, custom_shop_key = excluded.custom_shop_key,
             noodle_origin = excluded.noodle_origin, noodle_style = excluded.noodle_style,
             explicit_score = excluded.explicit_score, explicit_category = excluded.explicit_category,
+            cover_art = excluded.cover_art, cover_art_source = excluded.cover_art_source,
+            cover_mode = excluded.cover_mode,
             server_version = excluded.server_version, change_seq = excluded.change_seq,
             trashed_at = excluded.trashed_at, purge_after = excluded.purge_after,
             updated_at = excluded.updated_at, deleted_at = NULL`
@@ -717,6 +730,9 @@ export function processSyncV2Node(
           item.noodleStyle ? String(item.noodleStyle) : null,
           typeof item.explicitScore === 'boolean' ? (item.explicitScore ? 1 : 0) : null,
           typeof item.explicitCategory === 'boolean' ? (item.explicitCategory ? 1 : 0) : null,
+          item.coverArt ? String(item.coverArt) : null,
+          item.coverArtSource ? String(item.coverArtSource) : null,
+          item.coverMode === 'illustration' || item.coverMode === 'photo' ? String(item.coverMode) : null,
           nextVer,
           seq,
           typeof item.trashedAt === 'number' ? item.trashedAt : null,
@@ -752,7 +768,8 @@ export function processSyncV2Node(
         if (existing) {
           db.prepare(
             `UPDATE entries SET deleted_at = ?, trashed_at = NULL, purge_after = NULL,
-             note = '', next_order_reminder = NULL, photos_json = '[]', is_public_review = 0,
+             note = '', next_order_reminder = NULL, photos_json = '[]',
+             cover_art = NULL, cover_art_source = NULL, cover_mode = NULL, is_public_review = 0,
              server_version = ?, change_seq = ?, updated_at = ? WHERE user_id = ? AND id = ?`
           ).run(now, nextVer, seq, now, user.id, op.entityId);
         } else {

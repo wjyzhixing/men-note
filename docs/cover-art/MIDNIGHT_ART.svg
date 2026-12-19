@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 720">
+  <defs>
+    <radialGradient id="nightDesk" cx="48%" cy="46%" r="65%">
+      <stop offset="0%" stop-color="#4B414D"/>
+      <stop offset="100%" stop-color="#2D2630"/>
+    </radialGradient>
+    <radialGradient id="soup3" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#EB6D47"/>
+      <stop offset="100%" stop-color="#B93E28"/>
+    </radialGradient>
+    <filter id="sh3" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#140F16" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect width="900" height="720" fill="url(#nightDesk)"/>
+  <!-- Warm lamp glow -->
+  <circle cx="450" cy="360" r="330" fill="#F7C27B" opacity="0.14"/>
+  <!-- Yellow Korean ramen pot handles -->
+  <g filter="url(#sh3)">
+    <path d="M180 330 C138 330 138 395 180 395" fill="none" stroke="#E5B74F" stroke-width="18" stroke-linecap="round"/>
+    <path d="M720 330 C762 330 762 395 720 395" fill="none" stroke="#E5B74F" stroke-width="18" stroke-linecap="round"/>
+    <circle cx="450" cy="362" r="236" fill="#E6BC58"/>
+    <circle cx="450" cy="362" r="218" fill="#C99B39"/>
+    <circle cx="450" cy="362" r="204" fill="url(#soup3)"/>
+  </g>
+  <!-- Curly instant noodles -->
+  <g fill="none" stroke="#FAD87A" stroke-width="10" stroke-linecap="round">
+    <path d="M300 340 Q325 310 350 340 T400 340 T450 340 T500 340 T550 340 T600 340"/>
+    <path d="M290 380 Q315 352 340 380 T390 380 T440 380 T490 380 T540 380 T590 380"/>
+    <path d="M315 422 Q340 394 365 422 T415 422 T465 422 T515 422 T565 422"/>
+    <path d="M345 462 Q370 438 395 462 T445 462 T495 462 T545 462"/>
+  </g>
+  <!-- Melted cheddar cheese slice -->
+  <rect x="438" y="295" width="108" height="104" rx="14" transform="rotate(14 492 347)" fill="#F9CC4F" opacity="0.92"/>
+  <!-- Tomato slices -->
+  <g transform="translate(348,300)">
+    <circle cx="0" cy="0" r="46" fill="#D94534" stroke="#B73223" stroke-width="5"/>
+    <circle cx="0" cy="0" r="32" fill="#EC6954"/>
+    <circle cx="-11" cy="-8" r="5" fill="#FBE0B4"/><circle cx="11" cy="-8" r="5" fill="#FBE0B4"/>
+    <circle cx="0" cy="14" r="5" fill="#FBE0B4"/>
+  </g>
+  <!-- Poached egg -->
+  <g transform="translate(410,432)">
+    <ellipse cx="0" cy="0" rx="58" ry="44" fill="#FFFDF6" opacity="0.94"/>
+    <circle cx="4" cy="0" r="24" fill="#F49A37"/>
+    <ellipse cx="-3" cy="-7" rx="8" ry="4" fill="#FFE0A6" opacity="0.8"/>
+  </g>
+  <!-- Scallions -->
+  <g fill="#7CAE74">
+    <circle cx="496" cy="436" r="10"/><circle cx="520" cy="422" r="8"/>
+    <circle cx="478" cy="456" r="9"/><circle cx="355" cy="395" r="9"/>
+  </g>
+  <!-- Soft steam curls -->
+  <g fill="none" stroke="#FFF7EA" stroke-width="6" stroke-linecap="round" opacity="0.4">
+    <path d="M350 220 C335 190 365 170 350 140"/>
+    <path d="M450 200 C435 170 465 150 450 120"/>
+    <path d="M545 225 C530 195 560 175 545 145"/>
+  </g>
+  <text x="38" y="644" font-family="monospace" font-size="22" fill="#F5BA72" opacity="0.78" letter-spacing="2">23:40 PM</text>
+</svg>
