@@ -9,17 +9,25 @@ export const COVER_UPSTREAM_TIMEOUT_MS_NODE = 90_000;
 export const MAX_COVER_OUTPUT_BYTES_NODE = 8 * 1024 * 1024;
 
 export const DEFAULT_COVER_ART_PROMPT_NODE =
-  '【最高优先级构图（必须严格遵守）】远景正上方 90° 垂直俯视：整只圆碗大幅缩小并绝对居中，像放在一张宽阔空餐桌正中央的精致小碗。圆碗外径严格只占 1024×1024 画幅的 54%～58%，碗沿上方必须留出超过 21% 的大片空白桌面，碗沿下方（含投影）也必须留出超过 21% 的大片空白桌面，确保中间 16:11 横幅裁切绝不切到任何一像素碗沿！' +
-  '把输入照片里的这碗面，重绘成一张【日系二次元扁平 SVG 几何图标风】的可爱手账贴纸插画（参考 Figma/Illustrator 扁平矢量贴纸画风，绝不是写实插画或手绘水彩！）。' +
-  '【食材忠实】保留照片里真实出现的面种、汤面或干拌、汤色、面条形态、主要配料种类与大致位置；照片里没有的配料绝不添加（严禁凭空加叉烧、溏心蛋、鸣门卷或海苔）。' +
-  '【严格扁平 SVG 矢量造型】' +
-  '1）器皿是绝对正圆的三层同心圆环（深棕粗外圈 + 奶油白内边 + 纯净径向渐变平涂汤圆盘），配极柔和的圆形投影；' +
-  '2）汤面完全平滑干净，只点缀 4～6 个圆润浅色高光小圆点，严禁画任何油花噪点、水波纹理或照片细节；' +
-  '3）面条只画 4～8 根粗细均匀、光滑饱满、圆头收尾（round cap）的扁平曲线色带；' +
-  '4）肉块画成卡通圆润椭圆/圆角块（带 2px 深棕简洁勾线 + 一层浅色平涂内环，像扁平贴纸），青菜画成 2～3 片极简圆润叶形色块带 1 条浅叶茎，葱花画成 6～10 个可爱均匀的绿色空心小圆环/圆点（带浅白内点）；' +
-  '5）整体使用温暖柔和的日系动漫低饱和配色，平涂为主、微弱径向渐变，严禁描摹照片微纹理、严禁油画/水彩/厚涂/3D 材质、严禁拟人五官。' +
-  '【背景与极简道具】汤面使用极浅暖米色木桌（平滑径向渐变背景 + 仅 3～4 条极淡的横细线，不要木节与杂乱木纹），右侧留白处轻放一双简洁直线圆头木筷，右上角可放一只小圆蘸碟或保持纯空；深夜/辣锅面可用深紫灰桌面配柔和暖圆光晕。严禁画盆栽、桌布杂物、托盘、塑料勺、包装袋、人物、日期、文字或水印。' +
-  '【再次确认】大幅拉远，小碗正居中占画幅约 55%，上下左右全是大片干净桌面留白，16:11 居中裁切时整只碗和碗底投影四周都留有宽裕白边。';
+  'TOP PRIORITY COMPOSITION (MUST OBEY): Wide zoomed-out 90-degree top-down flat lay. ' +
+  'Place ONE small-to-medium perfectly circular bowl, plate, or pot dead-center, occupying ONLY 54%-58% of the 1024x1024 canvas width and height, ' +
+  'leaving at least 21% clean empty table margin ABOVE the top rim AND at least 21% clean empty table margin BELOW the bottom rim (including shadow) ' +
+  'so a centered 16:11 horizontal crop NEVER clips or crowds the bowl rim!\n' +
+  'CRITICAL ART STYLE — PURE 2D KAWAII JAPANESE ANIME FLAT VECTOR STICKER (SVG CLIP-ART):\n' +
+  'Use the input photo ONLY as an ingredient list (noodle type, soup vs dry, broth hue, and visible toppings). ' +
+  "DO NOT trace, copy, or preserve the photo's realistic pixel shapes, messy overlapping pile, muddy soup depth, or photographic 3D shading! " +
+  'Completely REDESIGN and REDRAW every ingredient from scratch into super cute, chubby, tidy, clearly separated 2D kawaii Japanese anime flat vector clip-art icons (like cozy Japanese indie game UI or Line stationery food stickers).\n' +
+  'BOWL & INGREDIENTS (100% FLAT 2D ANIME VECTOR, ZERO PHOTO REALISM, ZERO 3D CUBES):\n' +
+  '- Dishware: crisp concentric geometric circles (bold dark-brown outer rim #3D322E + clean cream inner rim #FAF6F0 for bowls; crisp white ceramic rim for pasta plates; golden rim with twin handles for midnight pots) with soft circular drop shadow.\n' +
+  '- Broth / Dry: For soup noodles, draw a 100% OPAQUE, bright, cheerful warm radial-gradient flat color circle (clean golden-amber/caramel for soy/braised broth, bright coral-red for spicy/tomato, creamy gold for tonkotsu — never muddy, never translucent dark underwater depth!) with only 4-5 cute tiny white/cream oval anime shine dots. For dry/stir-fried/mixed noodles, show glossy seasoned cartoon noodle swirls with zero soup.\n' +
+  '- Noodles: ONLY 4-6 neat, plump, uniform-width bright creamy-yellow (#F6D587, or ivory-white for rice noodles/udon) smooth round-capped curved cartoon noodle ribbons neatly swirled on top, with subtle accent lines — NO messy realistic tangled noodles!\n' +
+  '- Toppings: Keep ONLY ingredients actually seen in the photo (NEVER invent chashu, ajitama egg, narutomaki, or nori if absent!). Completely simplify and tidy each visible ingredient into adorable, plump, smooth, completely FLAT 2D top-down cartoon sticker shapes with crisp uniform dark-brown anime outlines (#5A3724) and minimal 2-tone flat cel fill (NO 3D isometric/cube perspective, NO realistic meat fibers/facets): ' +
+  'meat chunks/slices become 3-4 cute flat rounded-oval or pillowy-cushion cartoon pieces with warm flat cel fill and 1 lighter flat highlight; ' +
+  'leafy greens become 2-3 chubby smooth teardrop cartoon leaves in bright fresh leaf-green with one simple cream stem curve; ' +
+  'scallions become 6-8 neat tiny uniform bright-green O-ring donuts with white centers.\n' +
+  '- ZERO photorealism, ZERO 3D rendering, ZERO oil-paint/watercolor texture, ZERO cute faces/eyes on food.\n' +
+  '- Background: For soup/dry Asian noodles, smooth flat pale warm cream-beige wood desk (#F6E6D2 to #DFC4A6) with only 4 ultra-faint thin horizontal lines, clean pair of straight wooden chopsticks on the right, tiny flat round dipping sauce dish top-right. For pasta, cream gingham tablecloth + simple silver fork. For midnight/spicy pot noodles, warm dark plum-charcoal desk with soft warm circular halo. NO potted plants, NO trays, NO spoons, NO wrappers, NO clutter, NO text, NO dates, NO watermarks.\n' +
+  'FINAL REMINDER: Zoomed-out dead-center bowl at 55% diameter with >21% empty table margin top & bottom, 100% pure 2D kawaii Japanese anime flat vector sticker aesthetic.';
 
 export interface NodeCoverImageConfig {
   IMAGE_ENABLED?: string;

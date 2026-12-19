@@ -4,7 +4,8 @@
 
 | Tag | 日期 | Commit | 核心内容 | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- |
-| **v4.1.4** | 2026-12-19 | `v4.1.4` | 升级 F9 为**严格扁平 SVG 几何图标 / 二次元贴纸风**并将远景留白置顶双保险（实测碗径 **54–55%**，上下各留 **~23%**，`16:11` / `1:1` 均宽裕完整且与参考图高度一致）；补齐 `CHANGELOG.md`、`RELEASE_v3.4.md`、`RELEASE_v3.6.1.md` 及截图 `30`–`32` | [RELEASE_v4.1.md](./RELEASE_v4.1.md) |
+| **v4.1.5** | 2026-12-19 | `v4.1.5` | 重写 F9 为**纯 2D 日系可爱动漫扁平贴纸风（彻底破除照片描图与实体体积感）**：明亮不透明渐变汤盘 + 白色动漫高光点 + Q 版圆润勾线肉块 + 圆头粗面条 + 空心圆环葱花，`16:11` / `1:1` 均保留完整碗沿且零虚构配料；同步更新截图 `30`–`32`、`PRD.md`、`RELEASE_v4.1.md` 与 3 页 `MenNote-README.pdf` | [RELEASE_v4.1.md](./RELEASE_v4.1.md) |
+| **v4.1.4** | 2026-12-19 | `8f63333` | 升级 F9 扁平 SVG 几何构图（碗径 54–55%，上下各留 ~23%）；补齐 `CHANGELOG.md`、`RELEASE_v3.4.md`、`RELEASE_v3.6.1.md` | [RELEASE_v4.1.md](./RELEASE_v4.1.md) |
 | **v4.1.3** | 2026-12-19 | `3c1c2f2` | 补齐 `v4.1` 文档（`README.md`、`PRD.md`、`RELEASE_v4.1.md`）与 4 张真实「卤肉老卤面」2x Retina 截图（`29`–`32`） | [RELEASE_v4.1.md](./RELEASE_v4.1.md) |
 | **v4.1.2** | 2026-12-19 | `1e06593` | 基于 `test` 账号「卤肉老卤面」线上实测调优 F9 提示词（碗径 60–61%，`16:11` / `1:1` 均保留完整碗沿，简化为扁平 SVG 风格） | [RELEASE_v4.1.md](./RELEASE_v4.1.md) |
 | **v4.1.1** | 2026-12-19 | `72bcec5` | 同步纳入约饭邀请与投票修复（`MeetupCreateSheet`、`MeetupRoomModal`、`meetupInvite.ts`、`worker/src/meetup.ts` 及单元测试） | [RELEASE_v4.1.md](./RELEASE_v4.1.md) |
