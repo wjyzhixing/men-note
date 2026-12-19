@@ -1,8 +1,22 @@
-# MenNote v4.1.0 发布说明（F9 · 画一碗面 · 首页插画封面）
+# MenNote v4.1 发布说明（F9 · 画一碗面 · 首页插画封面 & 约饭修复）
 
-- **分支**：`release/v4.1`（基于 `main` / `v4.0.0` `bd350c8`）
+- **分支与标签**：已合并至 `main` 与 `release/v4.1`（`v4.1.0` `831ab6b` → `v4.1.1` `72bcec5` 约饭修复 → `v4.1.2` `1e06593` 提示词调优）
 - **协议 / 应用版本**：`protocolVersion: "4.1"` / `appVersion: "4.1.0"`
-- **状态**：代码、迁移、自动化测试（85/85）与本地 `ego-browser` UI 走查已完成；**线上生产尚未合并/部署**，待配置 `IMAGE_API_KEY` 与完成实拍图联调验收后再发布。
+- **线上状态**：**已上线生产**（`https://noodle.whmjack.cc.cd`，Worker Version ID `65f595b7-25d4-4566-8768-a74b2450f1ee`）；`IMAGE_API_KEY` 已通过 Worker Secret 配置，`/api/health` 返回 `coverImage: true, coverImageHost: "xuseny.online"`。
+- **远端 D1 备份与迁移**：
+  - 备份：`../men-note-backups/men-note-d1-2026-12-19_040528.sql`（2.1M）
+  - 迁移：`0007_v41_cover_art.sql`（线上已执行 4 条命令，1.10ms）
+
+## 0. 实机截图（iPhone 390×844 · 真实「卤肉老卤面」实拍与 v2 线上生成图）
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="./screenshots/29-cover-consent.png" width="180" alt="授权与裁剪" /><br/><sub>授权与裁剪预设</sub></td>
+    <td align="center" width="25%"><img src="./screenshots/30-cover-result.png" width="180" alt="对比与裁切预览" /><br/><sub>对比与 16:11 / 1:1 预览</sub></td>
+    <td align="center" width="25%"><img src="./screenshots/31-cover-home-journal.png" width="180" alt="手账流首页" /><br/><sub>手账流插画封面</sub></td>
+    <td align="center" width="25%"><img src="./screenshots/32-cover-home-polaroid.png" width="180" alt="拍立得首页" /><br/><sub>拍立得插画封面</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -61,29 +75,21 @@
 ## 3. 验证记录
 
 - **类型检查**：`pnpm typecheck`（前端 + Worker + Node Server）通过。
-- **自动化测试**：`pnpm test` **13 个测试文件 / 85 项测试全部通过**（含新增 `tests/v41-cover-image.test.ts` 15 项：二进制魔数/尺寸、双端开关与参数契约、零回退零重试、损坏/过小输出拦截、并发锁/去重/限额/失败退额、SQLite Sync v2 往返与隐私隔离、ZIP 备份往返）。
-- **构建与迁移检查**：`pnpm build`、`pnpm build:server` 及 `0007_v41_cover_art.sql` SQLite 内存执行检查通过。
-- **浏览器 QA 与视觉走查**（本地 mock `/api/ai/cover-image` 返回 `docs/cover-art/ramen-edit-test.png`）：
+- **自动化测试**：`pnpm test` **14 个测试文件 / 89 项测试全部通过**（含新增 `tests/v41-cover-image.test.ts` 15 项与 `v4.1.1` 约饭修复测试 `tests/v40-meetup-invite.test.ts` 4 项）。
+- **线上真实图生图验收（`test` 账号「卤肉老卤面」实拍图，`gpt-image-2`）**：
+  - **v1**：`22.66s`（1.41 MB），内容忠实无虚构配料、去杂物干净，但碗径占 85–87% 导致 `16:11` 居中裁切切到上下碗沿，且微纹理偏密；
+  - **429 限流验证**：复测触发上游 `429`，Worker 严格执行零重试零回退，返回 `QUOTA_EXCEEDED` 并退还额度；
+  - **v2 调优提示词后**（`v4.1.2` `1e06593`）：`21.91s`（1.04 MB），**4 项视觉复审全 PASS**——碗径收敛至 **60–61%**（上留白 ~17%、下留白 ~22%），**`16:11` 与 `1:1` 均完整保留碗沿与投影**，浅奶油原木桌与扁平 SVG 风格贴合示例原图，油珠合并为干净圆点高光且右侧配木筷。
+- **构建与迁移检查**：`pnpm build`、`pnpm build:server` 及线上 `0007_v41_cover_art.sql` 执行通过。
+- **浏览器 QA 与文档截图**：
   - 320 / 390 / 430px 宽度下 `EntryFormSheet`、`CoverArtSheet` 全部零水平溢出；
   - 发现并修复了 `EntryFormSheet` 被 `EntryDetailView` 遮挡的 P0 层级 Bug；
-  - 验证授权弹窗、16:11 / 1:1 真实卡片裁切预览、重画额度提醒、首页双视图插画渲染（无 `film-filter` 与 `1/N` 角标）及详情页原图保留；
-  - 注：`ramen-edit-test.png` 在 `16:11` 居中裁切下碗沿接近上边界（与 PRD §5.4 记录一致），上线前请以真实拍照面碗验证默认提示词留白效果。
+  - 已更新 4 张真实流程截图（`29-cover-consent.png` ～ `32-cover-home-polaroid.png`）。
 
 ---
 
-## 4. 上线与回滚步骤
+## 4. 约饭修复与快速回滚
 
-### 上线前确认
-1. 配置 Cloudflare Worker Secret：
-   ```bash
-   npx wrangler secret put IMAGE_API_KEY
-   ```
-2. 执行 D1 备份并应用纯增量迁移 `0007_v41_cover_art.sql`：
-   ```bash
-   pnpm db:migrate:remote
-   ```
-3. 使用真实拍照样本完成 PRD §3.7 三组验收（拉面/意面/泡面 + 清汤牛肉面/葱油拌面、4 图第 3 张生成与同步回看、异常兜底），确认效果达标后再合并 `release/v4.1` → `main` 并部署。
-
-### 快速回滚
-- **仅关闭生图功能（秒级）**：设置 `IMAGE_ENABLED=false` 并重启/重新部署 Worker；已生成的插画与实拍记录不受影响。
+- **`v4.1.1`（`72bcec5`）**：同步纳入 `src/components/MeetupCreateSheet.tsx`、`src/components/MeetupRoomModal.tsx`、`src/services/meetupInvite.ts`、`worker/src/meetup.ts` 及相关测试的约饭邀请与投票修复。
+- **仅关闭生图功能（秒级）**：设置 `IMAGE_ENABLED=false` 并重新部署 Worker；已生成的插画与实拍记录不受影响。
 - **应用版本回滚**：回滚至 `v4.0.0`（`bd350c8`）。因 `0007_v41_cover_art.sql` 为纯可空增量列，无需回滚数据库结构。
