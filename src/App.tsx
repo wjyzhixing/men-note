@@ -6,11 +6,14 @@ import {
   type NearbyPlace,
   type NoodleEntry,
   type PublicContribution,
+  type ReportPeriodPref,
+  type ReportPrefsMap,
   type ResolvedLocation,
   type ShopAggregate,
   type ShopPrefRecord,
   type SyncConflictItem,
   type SyncStatus,
+  type TimeReportTab,
   type WishDraftPrefill,
   type WishItem,
 } from './types/noodle';
@@ -19,10 +22,12 @@ import {
   countPendingRevokes,
   countPendingSyncItems,
   DEFAULT_SETTINGS,
+  dismissRecapMonth,
   dismissShopReminder,
   getActiveSpaceId,
   getAllEntries,
   getAllWishes,
+  getDismissedRecapMonths,
   getGuestMergeCandidates,
   getGuestSpaceId,
   getMetaFlag,
@@ -30,6 +35,7 @@ import {
   getSettings,
   getSpaceConflicts,
   getSpaceContributions,
+  getSpaceReportPrefs,
   getSpaceShopPrefs,
   getTrashedEntries,
   getTrashedWishes,
@@ -44,6 +50,7 @@ import {
   restoreWish,
   saveCloudSession,
   saveEntry,
+  saveReportPeriodPref,
   saveWish,
   setActiveSpaceId,
   setMetaFlag,
@@ -68,6 +75,11 @@ import {
   isGenericWishDish,
   resolveEntryShopKey,
 } from './utils/shopIndex';
+import {
+  getLocalTodayStr,
+  getPendingCompletedMonthRecap,
+  isFutureDateStr,
+} from './utils/timeJournal';
 import { BottomNav, type ActiveTab } from './components/BottomNav';
 import { IosInstallBanner } from './components/IosInstallBanner';
 import { EasterEggToast, type ToastActionItem } from './components/EasterEggToast';
@@ -122,6 +134,9 @@ const WishFormSheet = lazy(() =>
 const ShopArchiveSheet = lazy(() =>
   import('./components/ShopArchiveSheet').then((m) => ({ default: m.ShopArchiveSheet }))
 );
+const TimeReportModal = lazy(() =>
+  import('./components/TimeReportModal').then((m) => ({ default: m.TimeReportModal }))
+);
 
 interface ToastState {
   message: string;
@@ -135,6 +150,8 @@ export const App: React.FC = () => {
   const [entries, setEntries] = useState<NoodleEntry[]>([]);
   const [wishes, setWishes] = useState<WishItem[]>([]);
   const [shopPrefs, setShopPrefs] = useState<ShopPrefRecord[]>([]);
+  const [reportPrefs, setReportPrefs] = useState<ReportPrefsMap>({});
+  const [dismissedRecapMonths, setDismissedRecapMonths] = useState<string[]>([]);
   const [contributions, setContributions] = useState<PublicContribution[]>([]);
   const [conflicts, setConflicts] = useState<SyncConflictItem[]>([]);
   const [trashCount, setTrashCount] = useState(0);
@@ -181,7 +198,17 @@ export const App: React.FC = () => {
   const [wishEditorPrefill, setWishEditorPrefill] = useState<WishDraftPrefill | null>(null);
   const [wishEditorOpen, setWishEditorOpen] = useState(false);
   const [archiveShopKey, setArchiveShopKey] = useState<string | null>(null);
+  const [timeReportState, setTimeReportState] = useState<{
+    tab: TimeReportTab;
+    yearMonth: string;
+    year: number;
+  } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  const pendingRecapMonth = useMemo(
+    () => getPendingCompletedMonthRecap(entries, dismissedRecapMonths),
+    [entries, dismissedRecapMonths]
+  );
 
   const shopIndex = useMemo(
     () => buildShopIndex(entries, wishes, shopPrefs),
@@ -242,6 +269,8 @@ export const App: React.FC = () => {
         loadedEntries,
         loadedWishes,
         loadedShopPrefs,
+        loadedReportPrefs,
+        loadedDismissedRecaps,
         loadedContribs,
         loadedConflicts,
         trashedE,
@@ -254,6 +283,8 @@ export const App: React.FC = () => {
         getAllEntries(spaceId),
         getAllWishes(spaceId),
         getSpaceShopPrefs(spaceId),
+        getSpaceReportPrefs(spaceId),
+        getDismissedRecapMonths(spaceId),
         getSpaceContributions(spaceId),
         getSpaceConflicts(spaceId),
         getTrashedEntries(spaceId),
@@ -267,6 +298,8 @@ export const App: React.FC = () => {
       setEntries(loadedEntries);
       setWishes(loadedWishes);
       setShopPrefs(loadedShopPrefs);
+      setReportPrefs(loadedReportPrefs);
+      setDismissedRecapMonths(loadedDismissedRecaps);
       setContributions(loadedContribs);
       setConflicts(loadedConflicts);
       setTrashCount(trashedE.length + trashedW.length);
@@ -439,6 +472,7 @@ export const App: React.FC = () => {
       setSelectedEntry(null);
       setFormOpen(false);
       setPublishEntry(null);
+      setTimeReportState(null);
       setSpaceGenTick(getSessionGen());
       await reloadData(null);
     });
@@ -479,6 +513,45 @@ export const App: React.FC = () => {
     setFormPrefill(null);
     setFormExpandDetails(false);
     setFormOpen(true);
+  };
+
+  const handleBackfillDate = (dateStr: string) => {
+    if (isFutureDateStr(dateStr)) {
+      showToast('未来日期不能生成已吃记录哦～可以先记进想吃清单');
+      return;
+    }
+    setEditingEntry(null);
+    setFormPrefill({
+      eatenAt: dateStr,
+      sourceKey: `date:${dateStr}`,
+      sourceLabel: `补记 · ${dateStr}`,
+    });
+    setFormExpandDetails(false);
+    setFormOpen(true);
+  };
+
+  const handleOpenTimeReport = (opts: {
+    tab: TimeReportTab;
+    yearMonth?: string;
+    year?: number;
+  }) => {
+    const todayYm = getLocalTodayStr().slice(0, 7);
+    const targetYm = opts.yearMonth || todayYm;
+    const targetYear = opts.year || Number(targetYm.slice(0, 4));
+    setTimeReportState({ tab: opts.tab, yearMonth: targetYm, year: targetYear });
+  };
+
+  const handleSaveReportPref = async (
+    periodKey: string,
+    patch: Partial<Omit<ReportPeriodPref, 'updatedAt'>>
+  ) => {
+    const next = await saveReportPeriodPref(periodKey, patch);
+    setReportPrefs(next);
+  };
+
+  const handleDismissRecapMonth = async (yearMonth: string) => {
+    const next = await dismissRecapMonth(yearMonth);
+    setDismissedRecapMonths(next);
   };
 
   const handleSaveEntry = async (entry: NoodleEntry, linkedWishId?: string) => {
@@ -769,6 +842,7 @@ export const App: React.FC = () => {
     await saveCloudSession(nextSession);
     setCloudSession(nextSession);
     setSelectedEntry(null);
+    setTimeReportState(null);
 
     await triggerSync({ forceFull: true, silent: true });
 
@@ -813,6 +887,7 @@ export const App: React.FC = () => {
     setCloudSession(null);
     setSelectedEntry(null);
     setPublishEntry(null);
+    setTimeReportState(null);
     setLastSyncError(null);
     await reloadData(null);
 
@@ -860,8 +935,12 @@ export const App: React.FC = () => {
           syncStatus={syncStatus}
           pendingCount={pendingCount}
           conflictCount={conflicts.length}
+          pendingRecapMonth={pendingRecapMonth}
           onSelectEntry={(entry) => setSelectedEntry(entry)}
           onOpenNewEntry={handleOpenNewEntry}
+          onBackfillDate={handleBackfillDate}
+          onOpenTimeReport={handleOpenTimeReport}
+          onDismissRecapMonth={handleDismissRecapMonth}
           onOpenCloudModal={() => {
             if (conflicts.length > 0) setConflictModalOpen(true);
             else setCloudModalOpen(true);
@@ -930,6 +1009,8 @@ export const App: React.FC = () => {
               serverVersionHint && compareSemver(CLIENT_APP_VERSION, serverVersionHint) < 0
             )}
             onSelectEntry={(entry) => setSelectedEntry(entry)}
+            onOpenNewEntry={handleOpenNewEntry}
+            onOpenTimeReport={handleOpenTimeReport}
             onOpenWishEditor={handleOpenWishEditor}
             onToggleWishManual={handleToggleWishManual}
             onUnlinkWish={handleUnlinkWish}
@@ -956,6 +1037,24 @@ export const App: React.FC = () => {
       />
 
       <Suspense fallback={null}>
+        {timeReportState && (
+          <TimeReportModal
+            open={Boolean(timeReportState)}
+            initialTab={timeReportState.tab}
+            initialYearMonth={timeReportState.yearMonth}
+            initialYear={timeReportState.year}
+            entries={entries}
+            wishes={wishes}
+            reportPrefs={reportPrefs}
+            onSavePref={handleSaveReportPref}
+            onSelectEntry={(entry) => setSelectedEntry(entry)}
+            onOpenShopArchive={(key) => setArchiveShopKey(key)}
+            onBackfillDate={handleBackfillDate}
+            onClose={() => setTimeReportState(null)}
+            onShowToast={(m) => showToast(m)}
+          />
+        )}
+
         {formOpen && (
           <EntryFormSheet
             open={formOpen}

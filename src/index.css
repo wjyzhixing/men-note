@@ -277,3 +277,19 @@ input[type='range'].noodle-slider::-webkit-slider-thumb {
   border: 3px solid #FFFDF9;
   box-shadow: 0 2px 6px rgba(59, 47, 42, 0.22);
 }
+
+/* PRD §3.2: Respect system reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-bowl-pop,
+  .animate-stamp-drop,
+  .animate-sheet-up,
+  .animate-toast-down,
+  .animate-steam {
+    animation: none !important;
+  }
+
+  * {
+    scroll-behavior: auto !important;
+  }
+}

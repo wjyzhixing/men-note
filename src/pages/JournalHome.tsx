@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownUp,
+  BookOpen,
+  CalendarDays,
+  Check,
+  ChevronDown,
   Clock,
   Cloud,
   CloudOff,
@@ -16,11 +20,16 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIES,
+  CATEGORY_MAP,
   type CloudSession,
+  type JournalViewMode,
   type NoodleCategory,
   type NoodleEntry,
   type SyncStatus,
+  type TimeReportTab,
 } from '../types/noodle';
+import { getLocalTodayStr, type PendingRecapBanner } from '../utils/timeJournal';
+import { NoodleCalendarView } from '../components/NoodleCalendarView';
 import { NoodleCard } from '../components/NoodleCard';
 import {
   BrandBowlLogo,
@@ -37,8 +46,12 @@ interface JournalHomeProps {
   syncStatus: SyncStatus;
   pendingCount: number;
   conflictCount: number;
+  pendingRecapMonth: PendingRecapBanner | null;
   onSelectEntry: (entry: NoodleEntry) => void;
   onOpenNewEntry: () => void;
+  onBackfillDate: (dateStr: string) => void;
+  onOpenTimeReport: (opts: { tab: TimeReportTab; yearMonth?: string; year?: number }) => void;
+  onDismissRecapMonth: (yearMonth: string) => void;
   onOpenCloudModal: () => void;
   onOpenAiAssistant: () => void;
   onClearSamples: () => void;
@@ -52,18 +65,45 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
   syncStatus,
   pendingCount,
   conflictCount,
+  pendingRecapMonth,
   onSelectEntry,
   onOpenNewEntry,
+  onBackfillDate,
+  onOpenTimeReport,
+  onDismissRecapMonth,
   onOpenCloudModal,
   onOpenAiAssistant,
   onClearSamples,
   onLoadSamples,
   onUseSampleTemplate,
 }) => {
+  const todayStr = getLocalTodayStr();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterChip>('all');
-  const [viewMode, setViewMode] = useState<'journal' | 'polaroid'>('journal');
+  const [viewMode, setViewMode] = useState<JournalViewMode>('journal');
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('newest');
+  const [calendarMonth, setCalendarMonth] = useState<string>(() => todayStr.slice(0, 7));
+  const [calendarSelectedDate, setCalendarSelectedDate] = useState<string>(() => todayStr);
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(ev.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setViewMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [viewMenuOpen]);
 
   // R4: Strictly separate real user entries from pre-populated sample entries
   const realEntries = useMemo(() => entries.filter((e) => !e.isSample), [entries]);
@@ -172,6 +212,26 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
 
   const sortLabel = sortMode === 'newest' ? '按时间' : sortMode === 'score' ? '按高分' : '按价格';
 
+  const activeFilterLabels = useMemo(() => {
+    const labels: string[] = [];
+    const q = searchQuery.trim();
+    if (q) labels.push(`搜索「${q}」`);
+    if (activeFilter === 'top') labels.push('封神红榜 ≥4.5');
+    else if (activeFilter === 'revisit') labels.push('必二刷');
+    else if (activeFilter === 'homemade') labels.push('在家自煮');
+    else if (activeFilter !== 'all') {
+      labels.push(CATEGORY_MAP[activeFilter]?.label ?? activeFilter);
+    }
+    return labels;
+  }, [searchQuery, activeFilter]);
+
+  const viewOptions: Array<{ id: JournalViewMode; label: string; icon: React.ReactNode }> = [
+    { id: 'journal', label: '手账流', icon: <LayoutList size={14} /> },
+    { id: 'polaroid', label: '拍立得', icon: <LayoutGrid size={14} /> },
+    { id: 'calendar', label: '面历', icon: <CalendarDays size={14} /> },
+  ];
+  const currentViewOption = viewOptions.find((o) => o.id === viewMode) ?? viewOptions[0];
+
   return (
     <div className="safe-bottom-nav">
       {/* Editorial Warm Notebook Header */}
@@ -250,9 +310,47 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
         </span>
       </button>
 
+      {/* v3.7 Dismissible Completed-Month Recap Card (PRD §3.1 & §7.2) */}
+      {pendingRecapMonth && !searchQuery.trim() && activeFilter === 'all' && (
+        <div className="mx-4 mt-2.5 rounded-2xl bg-[#FFFDF9] border border-[#E6DAC9] px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-[0_2px_8px_rgba(59,47,42,0.04)] animate-fade-up">
+          <button
+            type="button"
+            onClick={() =>
+              onOpenTimeReport({
+                tab: 'monthly',
+                yearMonth: pendingRecapMonth.yearMonth,
+                year: Number(pendingRecapMonth.yearMonth.slice(0, 4)),
+              })
+            }
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+          >
+            <div className="w-8 h-8 rounded-full bg-[#EEF4EE] border border-[#CBE0CD] text-[#4E7552] flex items-center justify-center shrink-0">
+              <BookOpen size={14} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#3B2F2A] truncate">
+                {pendingRecapMonth.chineseMonth}的 {pendingRecapMonth.bowls} 碗面 · 回顾已备好
+              </div>
+              <div className="text-[10.5px] text-[#8C7C72] truncate tabular-nums">
+                {pendingRecapMonth.label} · {pendingRecapMonth.eatingDays} 天
+                {pendingRecapMonth.newShops > 0 ? ` · 新探 ${pendingRecapMonth.newShops} 家` : ''} · 点此翻看月报
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => onDismissRecapMonth(pendingRecapMonth.yearMonth)}
+            aria-label={`关闭${pendingRecapMonth.label}回顾提示`}
+            className="w-8 h-8 rounded-full bg-[#FAF6F0] flex items-center justify-center text-[#9A8B81] hover:text-[#5A4B43] shrink-0 active:scale-95"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Search + View Toggle + Sort */}
       <div className="px-4 mt-3 flex items-center gap-2">
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-0">
           <Search
             size={15}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#A69589]"
@@ -261,8 +359,8 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜店名、面名或标签…"
-            className="w-full rounded-full bg-[#FFFDF9] border border-[#EAE0D2] pl-9 pr-8 py-2 text-[15px] text-[#3B2F2A] placeholder:text-[#B5A79D] focus:outline-none focus:border-[#E47D55]"
+            placeholder="搜店名、面名…"
+            className="w-full rounded-full bg-[#FFFDF9] border border-[#EAE0D2] pl-9 pr-7 py-2 text-[14px] text-[#3B2F2A] placeholder:text-[#B5A79D] text-ellipsis focus:outline-none focus:border-[#E47D55]"
           />
           {searchQuery && (
             <button
@@ -276,24 +374,74 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={cycleSort}
-          className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-2 text-xs font-medium text-[#6B5B53] active:scale-95"
-          title="切换排序"
-        >
-          <ArrowDownUp size={13} className="text-[#E47D55]" />
-          <span>{sortLabel}</span>
-        </button>
+        {viewMode !== 'calendar' && (
+          <button
+            type="button"
+            onClick={cycleSort}
+            className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] px-2.5 py-2 text-xs font-medium text-[#6B5B53] active:scale-95"
+            title="切换排序"
+          >
+            <ArrowDownUp size={13} className="text-[#E47D55]" />
+            <span>{sortLabel}</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => setViewMode((v) => (v === 'journal' ? 'polaroid' : 'journal'))}
-          aria-label={viewMode === 'journal' ? '切换到拍立得网格' : '切换到手账流'}
-          className="shrink-0 w-9 h-9 rounded-full bg-[#FFFDF9] border border-[#EAE0D2] flex items-center justify-center text-[#6B5B53] active:scale-95"
-        >
-          {viewMode === 'journal' ? <LayoutGrid size={16} /> : <LayoutList size={16} />}
-        </button>
+        <div className="relative shrink-0" ref={viewMenuRef}>
+          <button
+            type="button"
+            onClick={() => setViewMenuOpen((v) => !v)}
+            aria-haspopup="menu"
+            aria-expanded={viewMenuOpen}
+            aria-label={`切换视图（当前：${currentViewOption.label}）`}
+            className={`inline-flex items-center gap-1 h-9 rounded-full border px-2.5 text-xs font-semibold transition-colors active:scale-95 ${
+              viewMode === 'calendar' || viewMenuOpen
+                ? 'bg-[#3B2F2A] border-[#3B2F2A] text-[#FFFDF9]'
+                : 'bg-[#FFFDF9] border-[#EAE0D2] text-[#6B5B53]'
+            }`}
+          >
+            {currentViewOption.icon}
+            <span className="hidden min-[360px]:inline">{currentViewOption.label}</span>
+            <ChevronDown
+              size={12}
+              className={`hidden min-[360px]:inline transition-transform ${viewMenuOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          {viewMenuOpen && (
+            <div
+              role="menu"
+              aria-label="选择面账视图"
+              className="absolute right-0 mt-1.5 w-32 rounded-2xl bg-[#FFFDF9] border border-[#E6DAC9] shadow-[0_10px_28px_rgba(59,47,42,0.14)] p-1.5 z-30 animate-fade-up"
+            >
+              {viewOptions.map((opt) => {
+                const active = opt.id === viewMode;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setViewMode(opt.id);
+                      setViewMenuOpen(false);
+                    }}
+                    className={`w-full rounded-xl px-2.5 py-2 text-xs font-semibold flex items-center justify-between gap-1.5 ${
+                      active
+                        ? 'bg-[#FDF0E9] text-[#C65B32]'
+                        : 'text-[#5A4B43] hover:bg-[#FAF6F0]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {opt.icon}
+                      {opt.label}
+                    </span>
+                    {active && <Check size={13} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Horizontal Filter Pills */}
@@ -350,7 +498,30 @@ export const JournalHome: React.FC<JournalHomeProps> = ({
 
       {/* Feed Content */}
       <main className="px-4 mt-4 space-y-5">
-        {realEntries.length === 0 ? (
+        {viewMode === 'calendar' ? (
+          <NoodleCalendarView
+            allEntries={entries}
+            displayEntries={activeFilterLabels.length > 0 ? filteredEntries : undefined}
+            yearMonth={calendarMonth}
+            selectedDate={calendarSelectedDate}
+            activeFilterLabels={activeFilterLabels}
+            onClearFilters={() => {
+              setSearchQuery('');
+              setActiveFilter('all');
+            }}
+            onChangeMonth={(ym) => setCalendarMonth(ym)}
+            onSelectDate={(d) => setCalendarSelectedDate(d)}
+            onSelectEntry={onSelectEntry}
+            onBackfillDate={onBackfillDate}
+            onOpenMonthlyReport={(ym) =>
+              onOpenTimeReport({ tab: 'monthly', yearMonth: ym, year: Number(ym.slice(0, 4)) })
+            }
+            onOpenAnnualReport={(y) =>
+              onOpenTimeReport({ tab: 'annual', yearMonth: calendarMonth, year: y })
+            }
+            todayStr={todayStr}
+          />
+        ) : realEntries.length === 0 ? (
           <div className="paper-card rounded-[24px] px-6 py-8 text-center flex flex-col items-center animate-fade-up">
             <EmptyBowlIllustration size={140} />
             <h2 className="font-serif-jp mt-3 text-lg font-bold text-[#3B2F2A]">

@@ -2,7 +2,7 @@ import { apiServerHealth } from '../services/api';
 import type { ServerHealthCapabilities } from '../types/noodle';
 
 export const CLIENT_APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '3.6.1';
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '3.7.0';
 
 export interface AppUpdateCheckResult {
   ok: boolean;

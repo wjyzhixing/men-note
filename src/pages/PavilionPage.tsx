@@ -6,6 +6,7 @@ import {
   ArrowUpCircle,
   Award,
   BookOpen,
+  CalendarDays,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -39,6 +40,7 @@ import {
   type ResolvedLocation,
   type ShopAggregate,
   type SyncStatus,
+  type TimeReportTab,
   type WishDraftPrefill,
   type WishItem,
 } from '../types/noodle';
@@ -86,6 +88,8 @@ interface PavilionPageProps {
   serverAppVersion?: string | null;
   hasNewerAppVersion?: boolean;
   onSelectEntry: (entry: NoodleEntry) => void;
+  onOpenNewEntry: () => void;
+  onOpenTimeReport: (opts: { tab: TimeReportTab }) => void;
   onOpenWishEditor: (prefill: WishDraftPrefill) => void;
   onToggleWishManual: (item: WishItem) => Promise<void>;
   onUnlinkWish: (wishId: string) => Promise<void>;
@@ -119,6 +123,8 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
   serverAppVersion,
   hasNewerAppVersion = false,
   onSelectEntry,
+  onOpenNewEntry,
+  onOpenTimeReport,
   onOpenWishEditor,
   onToggleWishManual,
   onUnlinkWish,
@@ -1005,6 +1011,83 @@ export const PavilionPage: React.FC<PavilionPageProps> = ({
         {/* PROFILE TAB: STATS, BADGES & BACKUP */}
         {section === 'profile' && (
           <div className="space-y-4 animate-fade-up">
+            {/* v3.7 Time Journal Entry Hub (PRD §3.1 & §7.1) */}
+            <section className="rounded-[24px] bg-gradient-to-br from-[#FDF0E9] via-[#FFFDF9] to-[#FDF6E3] border border-[#F0D6C4] p-4 space-y-3 shadow-[0_2px_10px_rgba(59,47,42,0.04)]">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#FFFDF9] border border-[#F4C8B3] text-[#E47D55] flex items-center justify-center shrink-0">
+                    <BookOpen size={18} />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-serif-jp text-[16px] font-bold text-[#3B2F2A]">
+                      时光手账 · 吃面报告
+                    </h2>
+                    <p className="text-[11px] text-[#7D6D63] mt-0.5 truncate">
+                      {stats.totalCount > 0
+                        ? `本月已记 ${stats.monthCount} 碗 · 面历、月报与年报`
+                        : '记下第一碗，解锁属于你的吃面日历与月报'}
+                    </p>
+                  </div>
+                </div>
+                {stats.totalCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTimeReport({ tab: 'monthly' })}
+                    className="shrink-0 rounded-full bg-[#3B2F2A] px-3 py-1.5 text-[11px] font-bold text-[#FFFDF9] active:scale-95"
+                  >
+                    翻开
+                  </button>
+                )}
+              </div>
+
+              {stats.totalCount > 0 ? (
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenTimeReport({ tab: 'calendar' })}
+                    className="rounded-2xl bg-[#FFFDF9]/95 border border-[#EAE0D2] py-2.5 px-2 text-center active:scale-95 transition-transform"
+                  >
+                    <CalendarDays size={15} className="mx-auto text-[#E47D55]" />
+                    <div className="text-xs font-bold text-[#3B2F2A] mt-1">吃面面历</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTimeReport({ tab: 'monthly' })}
+                    className="rounded-2xl bg-[#FFFDF9]/95 border border-[#EAE0D2] py-2.5 px-2 text-center active:scale-95 transition-transform"
+                  >
+                    <BookOpen size={15} className="mx-auto text-[#4E7552]" />
+                    <div className="text-xs font-bold text-[#3B2F2A] mt-1">月度报告</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTimeReport({ tab: 'annual' })}
+                    className="rounded-2xl bg-[#FFFDF9]/95 border border-[#EAE0D2] py-2.5 px-2 text-center active:scale-95 transition-transform"
+                  >
+                    <Sparkles size={15} className="mx-auto text-[#B17D1E]" />
+                    <div className="text-xs font-bold text-[#3B2F2A] mt-1">年度回忆</div>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenNewEntry}
+                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-[#E47D55] py-2.5 text-xs font-bold text-[#FFFDF9] active:scale-95"
+                  >
+                    <Plus size={14} />
+                    记下第一碗面
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTimeReport({ tab: 'calendar' })}
+                    className="shrink-0 rounded-full bg-[#FFFDF9] border border-[#E6DAC9] px-3.5 py-2.5 text-xs font-semibold text-[#5A4B43]"
+                  >
+                    打开面历
+                  </button>
+                </div>
+              )}
+            </section>
+
             {/* Overview Metrics */}
             <section className="paper-card rounded-[22px] p-4">
               <h2 className="font-serif-jp text-[15.5px] font-bold text-[#3B2F2A] mb-3">

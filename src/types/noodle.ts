@@ -358,6 +358,7 @@ export interface ServerHealthCapabilities {
     quickEntry?: boolean;
     visionRecognize?: boolean;
     notePolish?: boolean;
+    timeJournal?: boolean;
   };
   aiEnabled?: boolean;
   mapEnabled?: boolean;
@@ -596,6 +597,48 @@ export interface PosterOptions {
   showPrice: boolean;
   showShop: boolean;
   showWatermark: boolean;
+}
+
+/** v3.7 F5 Time Journal (Calendar, Monthly/Annual Report & Privacy-first Poster Studio) */
+export type JournalViewMode = 'journal' | 'polaroid' | 'calendar';
+
+export type TimeReportTab = 'calendar' | 'monthly' | 'annual';
+
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type MealTimeSlotId = 'morning' | 'lunch' | 'afternoon' | 'dinner' | 'lateNight';
+
+export interface ReportPeriodPref {
+  /** User-chosen cover entry ID (null explicitly means "use hand-drawn illustration") */
+  coverEntryId?: string | null;
+  coverPhotoIndex?: number;
+  /** Monthly: user-chosen entry they most want to revisit */
+  favoriteEntryId?: string | null;
+  /** Annual: up to 3 user-chosen moment entry IDs */
+  annualMomentIds?: string[];
+  /** Annual: one bowl of noodles the user wants to eat next year */
+  nextYearWish?: string;
+  /** Optional custom short title override for poster export */
+  customTitle?: string;
+  updatedAt: number;
+}
+
+export type ReportPrefsMap = Record<string, ReportPeriodPref>;
+
+export type MonthlyPosterLayout = 'editorial' | 'postage';
+
+export type AnnualPosterLayout = 'editorial' | 'minimal';
+
+export type AnnualPosterPageId = 'cover' | 'rhythm' | 'places' | 'moments';
+
+export interface ReportPosterPrivacyOptions {
+  showShops: boolean;
+  showSpending: boolean;
+  showPhotos: boolean;
+  showCustomNote: boolean;
+  showWatermark: boolean;
+  customTitle: string;
+  customNote: string;
 }
 
 export interface CategoryMeta {

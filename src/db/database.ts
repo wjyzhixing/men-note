@@ -6,6 +6,8 @@ import type {
   EntryDraftRecord,
   NoodleEntry,
   PublicContribution,
+  ReportPeriodPref,
+  ReportPrefsMap,
   ShopPrefRecord,
   SyncConflictItem,
   SyncV2Op,
@@ -1631,6 +1633,8 @@ export async function clearSpaceData(spaceId: string): Promise<void> {
         db.shopPrefs.bulkDelete(spKeys),
         db.drafts.delete(spaceId),
         db.meta.delete(`syncCursor::${spaceId}`),
+        db.meta.delete(`reportPrefs::${spaceId}`),
+        db.meta.delete(`dismissedRecapMonths::${spaceId}`),
       ]);
     }
   );
@@ -1984,6 +1988,51 @@ export async function listSpaceEntryDrafts(
 ): Promise<EntryDraftRecord[]> {
   const list = await db.entryDrafts.where('spaceId').equals(spaceId).toArray();
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+// --- v3.7 F5 Space-scoped time report preferences & dismissed recap months (R2 isolated) ---
+export async function getSpaceReportPrefs(spaceId = activeSpaceId): Promise<ReportPrefsMap> {
+  const rec = await db.meta.get(`reportPrefs::${spaceId}`);
+  if (!rec || typeof rec.value !== 'object' || rec.value === null) {
+    return {};
+  }
+  return rec.value as ReportPrefsMap;
+}
+
+export async function saveReportPeriodPref(
+  periodKey: string,
+  patch: Partial<Omit<ReportPeriodPref, 'updatedAt'>>,
+  spaceId = activeSpaceId
+): Promise<ReportPrefsMap> {
+  const current = await getSpaceReportPrefs(spaceId);
+  const prev = current[periodKey] ?? { updatedAt: 0 };
+  const next: ReportPrefsMap = {
+    ...current,
+    [periodKey]: {
+      ...prev,
+      ...patch,
+      updatedAt: Date.now(),
+    },
+  };
+  await db.meta.put({ key: `reportPrefs::${spaceId}`, value: next });
+  return next;
+}
+
+export async function getDismissedRecapMonths(spaceId = activeSpaceId): Promise<string[]> {
+  const rec = await db.meta.get(`dismissedRecapMonths::${spaceId}`);
+  if (!Array.isArray(rec?.value)) return [];
+  return rec.value.filter((item): item is string => typeof item === 'string');
+}
+
+export async function dismissRecapMonth(
+  yearMonth: string,
+  spaceId = activeSpaceId
+): Promise<string[]> {
+  const current = await getDismissedRecapMonths(spaceId);
+  if (current.includes(yearMonth)) return current;
+  const next = [...current, yearMonth].slice(-36);
+  await db.meta.put({ key: `dismissedRecapMonths::${spaceId}`, value: next });
+  return next;
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

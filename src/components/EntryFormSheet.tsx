@@ -87,6 +87,8 @@ const VISIBLE_TOPPING_PRESETS: string[] = [
 export interface EntryFormPrefill {
   sourceKey?: string;
   sourceLabel?: string;
+  /** Optional YYYY-MM-DD backfill date from calendar (future dates ignored) */
+  eatenAt?: string;
   shopName?: string;
   noodleName?: string;
   category?: NoodleCategory;
@@ -185,6 +187,12 @@ function computeDraftSourceKey(prefill?: EntryFormPrefill | null): {
     return {
       sourceKey: `shop:${keyPart}`,
       sourceLabel: prefill.shopName ? `${prefill.shopName} 草稿` : '门店草稿',
+    };
+  }
+  if (prefill?.eatenAt) {
+    return {
+      sourceKey: `date:${prefill.eatenAt}`,
+      sourceLabel: `补记 · ${prefill.eatenAt}`,
     };
   }
   return { sourceKey: 'manual', sourceLabel: '随手记面草稿' };
@@ -378,7 +386,12 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     setStamp(undefined);
     setTags([]);
     setPriceStr('');
-    setEatenAt(getTodayStr());
+    const todayStr = getTodayStr();
+    const initialDate =
+      prefill?.eatenAt && /^\d{4}-\d{2}-\d{2}$/.test(prefill.eatenAt) && prefill.eatenAt <= todayStr
+        ? prefill.eatenAt
+        : todayStr;
+    setEatenAt(initialDate);
     setEatenTime('');
     setPortionSize(prefill?.portionSize ?? '');
     setNoodleOrigin('');
@@ -940,6 +953,10 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
     }
     if (overallScore === null) {
       setErrorMsg('请先点击面碗为这碗面打个分吧（不会自动给默认分）～');
+      return;
+    }
+    if (eatenAt && eatenAt > getTodayStr()) {
+      setErrorMsg('未来日期不能保存为已吃记录哦～可以先记进想吃清单');
       return;
     }
 
@@ -1593,6 +1610,7 @@ export const EntryFormSheet: React.FC<EntryFormSheetProps> = ({
                 <label className="block text-xs font-bold text-[#3B2F2A] mb-1">吃面日期</label>
                 <input
                   type="date"
+                  max={getTodayStr()}
                   value={eatenAt}
                   onChange={(e) => {
                     setEatenAt(e.target.value);

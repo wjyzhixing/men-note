@@ -78,8 +78,8 @@ app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'men-note-worker',
-    protocolVersion: '3.6',
-    appVersion: '3.6.1',
+    protocolVersion: '3.7',
+    appVersion: '3.7.0',
     capabilities: {
       syncV2: true,
       contributions: true,
@@ -89,6 +89,7 @@ app.get('/api/health', (c) => {
       smartWish: true,
       shopArchive: true,
       quickEntry: true,
+      timeJournal: true,
       visionRecognize: isVisionServiceEnabled(c.env),
       notePolish: isNotePolishEnabled(c.env),
     },
