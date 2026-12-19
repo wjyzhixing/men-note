@@ -2,17 +2,17 @@
 
 <img src="public/favicon.svg" width="96" height="96" alt="麺と私 · 吃面手账 Logo" />
 
-# 麺と私 · 吃面手账（MenNote · v3.7.0）
+# 麺と私 · 吃面手账（MenNote · v4.0.0）
 
 **把热气腾腾的每一碗，写进生活里。**
 
 灵感来自电影《花束般的恋爱》中八谷绢的个人拉面博客《麺と女子大生》——<br/>
-一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **时光手账（吃面面历 / 月报 / 年报 / 隐私优先本地海报） · 30 秒手动快记与单图授权 AI 拍照识面 · 我的吃面足迹地图与手绘示意海报 · 保留收藏理由的智能想吃清单 · 老店复吃档案与私人点单提醒 · 默认私密手账与多账号隔离 · Sync v2 冲突保护 · 完整离线 ZIP 归档 · 一键版本检测刷新升级 · 站内路线与 AI 严格条件选面** 于一体。
+一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **我的面食世界（可解释口味画像与忌口 · 面友约饭与免登录限时投票 · 城市吃面护照与隐私海报） · 时光手账（吃面面历 / 月报 / 年报 / 隐私优先本地海报） · 30 秒手动快记与单图授权 AI 拍照识面 · 我的吃面足迹地图与手绘示意海报 · 保留收藏理由的智能想吃清单 · 老店复吃档案与私人点单提醒 · 默认私密手账与多账号隔离 · Sync v2 冲突保护 · 完整离线 ZIP 归档 · 站内路线与 AI 严格条件选面** 于一体。
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v3.7.0-E47D55?style=flat-square" alt="Version v3.7.0" />
+  <img src="https://img.shields.io/badge/Version-v4.0.0-E47D55?style=flat-square" alt="Version v4.0.0" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20TS-3B2F2A?style=flat-square&logo=react&logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/v3.7.0-Time%20Journal%20%2B%20Calendar%20%2B%20Reports-4E7552?style=flat-square" alt="v3.7.0 Time Journal + Calendar + Reports" />
+  <img src="https://img.shields.io/badge/v4.0.0-Taste%20%2B%20Meetup%20%2B%20Passport-4E7552?style=flat-square" alt="v4.0.0 Taste + Meetup + Passport" />
   <img src="https://img.shields.io/badge/Privacy-Default%20Private%20%2B%20Sync%20v2-C65B32?style=flat-square" alt="Privacy + Sync v2" />
   <img src="https://img.shields.io/badge/Backup-Offline%20ZIP%20%2B%20SHA256-E2AC44?style=flat-square" alt="Offline ZIP Backup" />
   <img src="https://img.shields.io/badge/Cloud-Cloudflare%20D1%20%7C%20Sealos-D98892?style=flat-square" alt="Cloudflare | Sealos" />
@@ -42,9 +42,27 @@
 
 ---
 
-## 📸 界面一览（v3.7 · iPhone 390×844 实机视口）
+## 📸 界面一览（v4.0 · iPhone 390×844 实机视口）
 
 <table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/25-taste-profile.png" alt="口味画像与忌口（v4.0）" width="195" /><br/>
+      <sub><b>口味画像与忌口 (v4.0)</b> · 近 90 天可解释洞察 · 严格红线</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/26-meetup-vote.png" alt="面友约饭与限时投票（v4.0）" width="195" /><br/>
+      <sub><b>面友约饭投票 (v4.0)</b> · 免登录匿名投票 · 聚合票数</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/27-noodle-passport.png" alt="城市吃面护照（v4.0）" width="195" /><br/>
+      <sub><b>城市吃面护照 (v4.0)</b> · 手绘橡皮章 · 可追溯首达手账</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/28-passport-poster.png" alt="吃面护照隐私海报（v4.0）" width="195" /><br/>
+      <sub><b>吃面护照海报 (v4.0)</b> · 仅含自选城市与印章 · 零地址</sub>
+    </td>
+  </tr>
   <tr>
     <td align="center" width="25%">
       <img src="docs/screenshots/20-time-calendar.png" alt="吃面面历（v3.7）" width="195" /><br/>
@@ -109,8 +127,8 @@
       <sub><b>面账首页 (v3.4)</b> · 示例隔离计 0 碗 · 真实同步态</sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食小馆与时光手账入口（v3.7）" width="195" /><br/>
-      <sub><b>我的面食小馆 (v3.7)</b> · 时光手账入口 · 口味 DNA · 统计</sub>
+      <img src="docs/screenshots/06-pavilion-stats.png" alt="我的面食世界与成就印章墙（v4.0）" width="195" /><br/>
+      <sub><b>我的面食小馆 (v4.0)</b> · 我的面食世界 · 吃面护照 · 8 枚成就</sub>
     </td>
     <td align="center" width="25%">
       <img src="docs/screenshots/05-poster-journal.png" alt="花束手账打卡海报" width="195" /><br/>
@@ -157,10 +175,11 @@
 
 ---
 
-## ✨ 核心特性（v1.0 → v3.7.0 演进全览）
+## ✨ 核心特性（v1.0 → v4.0.0 演进全览）
 
 | 模块 | 版本 | 亮点细节 |
 | :--- | :--- | :--- |
+| **我的面食世界（口味画像与忌口 / 面友约饭投票 / 城市吃面护照）** | `v4.0` | **F6 口味画像与忌口（AC22）**：近 90 天滚动窗口可解释洞察（满 5 碗冷启动、单组 ≥3 样本，不从品类/晴天过度推断），支持点击「看这 N 碗」回看原手账、隐藏/恢复单条推断与独立「清除推断 / 重置长期偏好」；显式长期红线（不吃辣、常忌食材、常避开品牌/分店）接入 AI 选面，遇冲突主动询问「保留限制 / 仅这次放宽（不改长期设置）」；全局「关闭历史个性化」与单次「本次不用历史偏好」在 Worker D1 与 Node 双端强制跳过历史读取，支持可选云端同步 `/api/preferences/taste`；**F7 面友约饭与限时投票（AC23）**：登录从想吃/吃过/附近挑 2～5 家生成仅含公开字段的卡片预览（绝不含私密手账/推荐理由/备注），截止时间取 `min(createdAt+24h, mealAt-15m)` 且距开饭 ≤15 分钟引导「复制约饭」，首票自动锁定候选与时间；好友凭链接免登录单浏览器匿名投票与改票去重，仅展示聚合票数无选民名单，支持平票/零票定店、定店后独立地图导航与各自私密「记一碗」、发起人随时撤销与饭后 24h 自动失效清理，并内置 `MEETUP_ENABLED` 独立门控；**F8 城市吃面护照（AC24）**：从「我的」进入并完整保留原有 8 枚成就，分「去过的城市 / 尝过的流派 / 常去的小店」三栏手绘橡皮章，可追溯首次达成日期与全部依据手账（`上海本帮面` 需显式流派、`拉面研究员` 按细分风格去重、`深夜食堂` 严格 `[22:00, 04:00)` 明确时刻、自煮不计城市/小店、`老地方` 按唯一到店日去重），支持「去补资料」快捷回填、删改恢复动态重算且恢复不重复庆祝，内置纯本地隐私优先 Canvas 护照海报仅输出用户自选城市与印章；**双端新增纯增量迁移 `0006_v40_world.sql` 与 68 项 Vitest 自动化测试全通** |
 | **时光手账（吃面面历 / 月报 / 年报 / 隐私优先本地海报）** | `v3.7` | **F5 吃面面历**：面账页视图下拉升级为「手账流 / 拍立得 / 面历」并在「我的」新增「时光手账 · 吃面报告」入口；周一起始 7 列月历（当天最近有图封面/手绘面碗、离线缺图占位、多碗角标、今天描边、选中态、年月快跳），继承首页搜索与分类筛选并保持月报完整周期；点击日期展开按 `eatenTime` 排序的当日列表可回看原文，过去空白日一键「补记这一天」自动带入日期（独立 `date:YYYY-MM-DD` 草稿键），未来日期禁止生成已吃记录；已结束月份自动展示一次可关闭的回顾卡；**月度报告与年度回忆（AC20）**：按 01 封面 / 02 探店（全历史首次到店、同分与常去并列、未知城市不凑数）/ 03 味道（年报 12 月柱图、可展开数据表、年度面单、各品类显式分母均分）/ 04 花费（整数分求和、明确 `¥0` 计入覆盖率、全缺自动隐藏）/ 05 陪伴与时段（仅统计显式字段与 `eatenTime`，绝不把夜间补记误判为夜宵，含年报四季拼图）/ 06 留给自己的话（手选最想再看 1 篇 / 3 个年度瞬间 + 来年想吃的面，默认不摘录原始日记）呈现；支持跨年与闰日 `2024-02-29`、删改恢复自动重算与删封面提醒、单碗回忆模式；**报告分享工坊（AC21）**：纯本地 Canvas 渲染 **月度手账 3:4**（暖纸月刊 / 邮票手账）与 **年度回忆 9:16**（手账杂志 / 极简留白，4 页可单页或逐页导出，单碗年报为 1 页），首次进入仅显示标题/计数/偏爱风味与插画，店名/金额/照片/手选附言均默认关闭并提供「全部隐藏」，地址、坐标、账号、同行人与原始日记永不写入海报；缺图提示替换或改插画，渲染失败自动降分辨率兜底，系统分享仅记录发起且取消保留预览；**零数据库迁移**：所有报表实时重建，偏好按 `spaceId` 隔离存于 Dexie `meta` 并随 `clearSpaceData` 清理 |
 | **随手记面（30 秒手动快记 / 单图授权 AI 识面 / 多来源草稿 / 版本刷新升级）** | `v3.6–v3.6.1` | **F4 30 秒快记表单**：顶部固定栏单手即可保存并附重复提交锁，本地照片压缩显式进度条防静默丢图；首屏仅保留面名/品类（含「其他面食」，新建默认未选）/总分（新建默认未评，彻底避免默认 4.5 分污染真实偏好）及常去店快捷胶囊、价格、日期、复吃与私密「下次记得」；空店名统一显示「未标记门店」且不生成虚假分店；「展开精细记录」记住本机展开偏好（四维打分默认关闭，新增「面款与足迹」流派/风格/份量），保存即弹出 **`已收进手账 · [查看] / [补两句] / [做海报]`**；**单图授权 AI 拍照识面（AC18）**：本地选 1~4 张图零请求，点「帮我认面」弹出 `VisionPhotoSheet` 单选 1 张并可聚焦裁剪主碗，发送前展示脱敏副本（≤1200px、清除 EXIF/GPS）与透明处理说明；支持不阻塞收起继续填写、取消与 10 秒重试、切图/切账号丢弃旧响应；返回后逐项勾选采纳，用户改过面名自动提供「保留我的 / 采用建议」防覆盖，严格分离可见配料与主观口感词；服务端独立 `VISION_ENABLED` 开关、真实魔数/体积（≤2.5MB）校验、单并发锁与每日配额且零存图零日志；**EXIF 拍摄日补记 & 多来源草稿（AC19）**：压缩前解析 JPEG `DateTimeOriginal` 提示按拍摄日补记（绝不用 `file.lastModified`，历史照片不带实时天气），Dexie v6 `entryDrafts` 按 `spaceId::sourceKey` 隔离保存 `manual`/`wish`/`repeat`/`shop` 草稿，支持 `QuotaExceededError` 显式兜底；碎碎念新增可选「帮我润色」原文对比与一键撤销；**v3.6.1 版本检测与安全清缓存刷新**：在「我的 → 手账设置与隐私备份」新增 `版本检测与刷新升级` 卡片，支持通过不走缓存的 `/api/health` (`appVersion`) 与 Service Worker 实时比对当前/线上版本，一键激活等待中的 SW 并在离线守卫下仅清理静态资源与 CacheStorage（100% 保留 IndexedDB 本机手账与照片），解决手机 Safari/PWA 卡在旧缓存的问题 |
 | **我的面馆地图（吃面足迹 / 智能想吃清单 / 老店复吃档案）** | `v3.5` | **F1 我的吃面足迹**：在「附近」顶栏新增 `附近找面 \| 我的足迹` 分段切换，聚合全量非自煮有效记录与待拔草心愿（按 `poiId` 严格区分同名不同分店），支持城市/月份（明确标注「本月」与「累计」）/6 态胶囊（`全部/想吃/吃过/必二刷/避雷/五星`，最近避雷覆盖历史五星角标）、缩放聚合标点、底部门店半屏卡左右切换、无 GPS 或离线自动降级列表、独立「待补位置」批量绑定与撤销、纯本地 Canvas **手绘足迹海报**（标注「位置示意」，默认隐藏门牌/定位/私人备注/避雷店且预览=导出）；**F2 智能想吃清单**：AI 卡片/门店详情/手动新增共用可编辑 `WishFormSheet`，自动带入建议点单与推荐理由（与用户备注分栏独立编辑），同店同款防重复提醒、同店不同款按店归组且地图仅占 1 点；「附近」半径内命中待拔草分店展示「附近/这个商圈有 N 家你想吃的店」快捷横条；打卡保存前提供「这次吃到了哪一碗」原子绑定（分别保留原想吃与实际点单），支持手动标已吃（不造虚构手账）、撤销关联不删手账及删/恢复手账的 `entry_removed` 生命周期；**F3 老店复吃档案**：从详情店名、足迹卡片、门店详情个人摘要与「常去面馆」进入「我在这家吃过」，按唯一日期统计到店日数（同日 2 碗计 1 到店日），支持「照上次点」精准预填、独立私人「下次记得」点单提醒（仅本人可见、打卡时浮现并可标「用过了」）、店内面单手动合并别名与撤销、≥2 条记录评分折线图及严格同规格涨跌价对比 |
@@ -237,27 +256,27 @@ flowchart LR
 
 ---
 
-## 🏗️ 离线优先 + 空间隔离 + 双云同构架构（v3.7）
+## 🏗️ 离线优先 + 空间隔离 + 双云同构架构（v4.0）
 
-同一套前端 PWA（IndexedDB Dexie v6 多账号空间隔离与多来源草稿箱 + 本地统一门店索引 `shopIndex` + 时光手账聚合引擎 `timeJournal` + EXIF 本地解析 + Workbox）与同构 Hono REST API（Sync v2 + `public_contributions` 公开快照隔离 + 单图脱敏视觉识面与笔记润色），同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
+同一套前端 PWA（IndexedDB Dexie v6 多账号空间隔离与多来源草稿箱 + 本地统一门店索引 `shopIndex` + 时光手账 `timeJournal` + 口味画像 `tasteProfile` + 城市护照 `passport` + Workbox）与同构 Hono REST API（Sync v2 + `public_contributions` 公开快照隔离 + 单图脱敏视觉识面 + `/api/preferences/taste` + `/api/meetups/*` 匿名限时投票），同时支持 **Cloudflare 边缘全家桶（主开发）** 和 **国内直连单容器（Node 22 SQLite + Docker / Sealos）** 两种部署方式：
 
 ```mermaid
 flowchart TD
     subgraph Client["📱 iPhone Safari / PWA（离线优先 · 多账号隔离）"]
         UI["React 19 + TypeScript + Tailwind v4<br/>站酷快乐体异步分包 + 5 栏对称底导 + AuthImage"]
-        IDB["IndexedDB (Dexie.js v6 · spaceId 物理隔离)<br/>spaceEntries · spaceWishes · shopPrefs · entryDrafts · syncOps"]
-        IDX["本地聚合引擎 (shopIndex.ts · timeJournal.ts)<br/>F1 足迹 · F2 心愿 · F3 复吃档案 · F5 面历/月报/年报与隐私海报"]
+        IDB["IndexedDB (Dexie.js v6 · spaceId 物理隔离)<br/>spaceEntries · spaceWishes · shopPrefs · entryDrafts · tastePrefs · passportPrefs"]
+        IDX["本地聚合引擎 (shopIndex · timeJournal · tasteProfile · passport)<br/>F1 足迹 · F2 心愿 · F3 复吃 · F5 时光手账 · F6 画像 · F8 护照与隐私海报"]
         SW["Workbox Service Worker<br/>离线 App Shell · 字体分包 · 仅缓存 pub-* 公开图"]
         Backup["离线完整 ZIP 归档 (fflate + SHA-256)<br/>去重媒体打包 · 差异预演恢复 · 隔离暂存"]
-        Sync["Sync v2 引擎 (change_seq / opId / localRev) + SSE AI 客户端"]
+        Sync["Sync v2 引擎 (change_seq / opId / localRev) + SSE AI + Meetup 客户端"]
     end
 
     UI --> IDB & IDX & Backup & Sync
     SW -.离线缓存静态资源/字体.-> UI
 
     subgraph ServerB["☁️ 主开发架构：Cloudflare Workers 全家桶"]
-        CFWorker["Cloudflare Workers + Hono<br/>/api/sync/v2 · /api/contributions · /api/uploads(鉴权) · /api/places · /api/ai(选面/识面/润色)"]
-        D1["Cloudflare D1 (SQLite · 0001~0005 增量迁移)<br/>users · entries · wishes · media_blobs · public_contributions · sync_counters"]
+        CFWorker["Cloudflare Workers + Hono<br/>/api/sync/v2 · /contributions · /preferences/taste · /meetups/* · /places · /ai"]
+        D1["Cloudflare D1 (SQLite · 0001~0006 纯增量迁移)<br/>users · entries · wishes · public_contributions · user_taste_prefs · meetup_events/votes"]
         WAI["Cloudflare Workers AI<br/>Qwen3-30B + Llama-3.2-11B-Vision (兜底)"]
         CFWorker --> D1 & WAI
     end
@@ -286,6 +305,10 @@ flowchart TD
 men-note/
 ├── src/                               # 前端 React 19 + TypeScript PWA
 │   ├── components/
+│   │   ├── TasteProfileModal.tsx      # v4.0 F6 可解释近 90 天口味画像、显式忌口红线与个性化开关
+│   │   ├── MeetupCreateSheet.tsx      # v4.0 F7 发起面友约饭投票（2~5 家多选 + 公开卡片预览 + 15 分钟守卫）
+│   │   ├── MeetupRoomModal.tsx        # v4.0 F7 免登录匿名投票房间（改票去重 / 平票定店 / 独立导航 / 私密记一碗）
+│   │   ├── NoodlePassportModal.tsx    # v4.0 F8 城市吃面护照（3 栏手绘橡皮章 / 追溯首达手账 / 隐私护照海报）
 │   │   ├── NoodleCalendarView.tsx     # v3.7 F5 可翻回原文的周一起始吃面面历（封面/多碗角标/年月快跳/筛选/补记）
 │   │   ├── TimeReportModal.tsx        # v3.7 F5 01–06 章节月度报告与年度回忆（挑封面/12月柱图/四季/年度瞬间）
 │   │   ├── ReportPosterModal.tsx      # v3.7 F5 隐私优先报告分享工坊（月度 3:4 / 年度 9:16 逐页导出）
@@ -317,38 +340,41 @@ men-note/
 │   │   ├── JournalHome.tsx            # 面账首页（示例隔离计数 + 已完成月份回顾卡 + 手账流/拍立得/面历三视图）
 │   │   ├── NearbyPage.tsx             # 附近找面 | 我的足迹双模式 + 附近想吃横条提醒
 │   │   └── PavilionPage.tsx           # 智能想吃清单 + 常去面馆/红黑榜 + 我的面食小馆（时光手账入口/隐私/ZIP/版本检测）
-│   ├── db/                            # Dexie IndexedDB v6 多账号隔离空间、多来源草稿箱、shopPrefs 与 reportPrefs
-│   ├── services/                      # api.ts（含识面/润色/能力探测）· sync.ts（Sync v2）· ai.ts（SSE）
-│   └── utils/                         # timeJournal.ts · reportPosterRenderer.ts · appUpdate.ts · exif.ts · shopIndex.ts
+│   ├── db/                            # Dexie IndexedDB v6 多账号隔离空间、多来源草稿箱、shopPrefs / reportPrefs / tastePrefs / passportPrefs
+│   ├── services/                      # api.ts（含口味偏好/约饭投票/识面/润色）· sync.ts（Sync v2）· ai.ts（SSE）
+│   └── utils/                         # tasteProfile.ts · passport.ts · passportPosterRenderer.ts · timeJournal.ts · shopIndex.ts
 ├── worker/                            # Cloudflare Workers + D1 + Workers AI 主后端
 │   ├── migrations/
 │   │   ├── 0001_init.sql              # 基础用户、手账、清单、照片表结构
 │   │   ├── 0002_places_and_reviews.sql # 增量迁移：POI 关联与评价索引
 │   │   ├── 0003_v34_reliability.sql   # v3.4 增量迁移：public_contributions / Sync v2 游标 / 30 天回收站 / 媒体可见性
 │   │   ├── 0004_v35_footprint_wish_archive.sql # v3.5 增量迁移：城市/时刻/规格/私人提醒/心愿理由与完成状态
-│   │   └── 0005_v36_quick_entry_vision.sql     # v3.6 增量迁移：面食流派/细分风格/显式评分与品类标记
+│   │   ├── 0005_v36_quick_entry_vision.sql     # v3.6 增量迁移：面食流派/细分风格/显式评分与品类标记
+│   │   └── 0006_v40_world.sql                  # v4.0 纯增量迁移：user_taste_prefs / meetup_events / meetup_votes
 │   └── src/
-│       ├── index.ts                   # Hono 路由（Auth / Sync v2 / Contributions / Media 鉴权 / Places / AI 选面·识面·润色）
+│       ├── index.ts                   # Hono 路由（Auth / Sync v2 / Contributions / Taste Prefs / Meetups / Places / AI）
+│       ├── meetup.ts                  # v4.0 F7 约饭限时状态机、公开快照净化、单浏览器哈希去重与懒清理
 │       ├── contributions.ts           # v3.4 独立公开快照发布、克隆公开图与撤回逻辑（零私人提醒泄露）
 │       ├── syncV2.ts                  # v3.4–3.6 单调 change_seq、opId 幂等、版本冲突检测与 v3.6 字段同步
 │       ├── storage.ts                 # v3.4 私密/公开媒体隔离存储与撤回即刻 410
 │       ├── places.ts                  # 腾讯 LBS + 高德 v5 + 可选百度 v3（BAIDU_ENABLED=1 门控）
-│       └── ai/                        # v3.0–3.6 Workflow + Tools 选面引擎 + vision.ts（单图识面魔数校验 & 笔记润色）
-├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker，含 v3.4–3.6 全量对齐：v34.ts / v36.ts）
-├── tests/                             # Vitest 自动化测试（54 项：v34 / v35 / v36 / v37-time-journal / v37-storage-prefs）
+│       └── ai/                        # v3.0–4.0 Workflow + Tools 选面引擎（支持 disablePersonalization）+ vision.ts
+├── server/                            # Node 22 原生 SQLite 同构单容器后端（Sealos / Docker，含 v3.4–v4.0 全量对齐：v34.ts / v36.ts / v40.ts）
+├── tests/                             # Vitest 自动化测试（68 项：v34 / v35 / v36 / v37 / v40-taste-profile / v40-meetup-voting / v40-passport）
 ├── scripts/
 │   ├── backup-d1.sh                   # Cloudflare D1 一键本地备份脚本（自动保留近 30 份）
 │   └── upgrade-cloudflare.sh          # Cloudflare 本地一键安全升级脚本（质检→备份→迁移→部署→线上抽检）
 ├── docs/
-│   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v3.7）
+│   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v4.0）
 │   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 完整产品规格说明书
 │   ├── RELEASE_v3.5.md                # v3.5.0 发布、迁移与双云部署操作手册
 │   ├── RELEASE_v3.6.md                # v3.6.0 发布、迁移与视觉服务配置操作手册
 │   ├── RELEASE_v3.7.md                # v3.7.0 发布与 AC20/AC21 验收手册（零数据库迁移）
+│   ├── RELEASE_v4.0.md                # v4.0.0 发布、0006 迁移与 AC22–AC24 验收手册
 │   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
 │   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
-│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v3.7 · 3 页精编）
-│   └── screenshots/                   # 24 张 390×844 移动端实机界面截图（v3.7）
+│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v4.0 · 3 页精编）
+│   └── screenshots/                   # 28 张 390×844 移动端实机界面截图（v4.0）
 ├── wrangler.toml                      # Cloudflare Workers + Assets + D1 + Workers AI 配置
 ├── Dockerfile                         # 多阶段精简 node:22-alpine 镜像
 └── .github/workflows/
@@ -407,6 +433,7 @@ pnpm run backup:d1
 ```
 
 ### 3. 文档导航
+- **v4.0.0 发布与迁移验收手册（Runbook）**：[docs/RELEASE_v4.0.md](docs/RELEASE_v4.0.md)
 - **v3.7.0 发布与验收手册（Runbook）**：[docs/RELEASE_v3.7.md](docs/RELEASE_v3.7.md)
 - **v3.6.0 发布与视觉服务配置手册**：[docs/RELEASE_v3.6.md](docs/RELEASE_v3.6.md)
 - **v3.5.0 正式发版与部署手册（Runbook）**：[docs/RELEASE_v3.5.md](docs/RELEASE_v3.5.md)
