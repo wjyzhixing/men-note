@@ -398,7 +398,7 @@ men-note/
 │   ├── RELEASE_v4.1.md                # v4.1.0–4.1.4 发布、0007 迁移与 F9 实拍验收手册
 │   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
 │   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
-│   ├── MenNote-README.pdf             # PDF 版项目说明书（待同步至 v4.1；当前为 v4.0 · 3 页精编）
+│   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v4.1.4 · 3 页精编）
 │   ├── cover-art/                     # v4.1 F9 三张示例原图与接口实测样本
 │   └── screenshots/                   # 32 张 390×844 移动端实机界面截图（v1.0–v4.1）
 ├── wrangler.toml                      # Cloudflare Workers + Assets + D1 + Workers AI 配置
