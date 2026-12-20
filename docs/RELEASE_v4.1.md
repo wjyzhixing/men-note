@@ -1,7 +1,7 @@
 # MenNote v4.1 发布说明（F9 · 画一碗面 · 首页插画封面 & 约饭修复）
 
-- **分支与标签**：已合并至 `main` 与 `release/v4.1`（`v4.1.0` `831ab6b` → `v4.1.1` `72bcec5` 约饭修复 → `v4.1.2` `1e06593` 初版留白调优 → `v4.1.3` `3c1c2f2` 文档截图 → `v4.1.4` `8f63333` 远景构图 → `v4.1.5` 破除照片描图、纯 2D 日系动漫扁平贴纸风定稿与 PDF/文档同步）
-- **协议 / 应用版本**：`protocolVersion: "4.1"` / `appVersion: "4.1.0"`
+- **分支与标签**：已合并至 `main` 与 `release/v4.1`（`v4.1.0` `831ab6b` → `v4.1.1` `72bcec5` 约饭修复 → `v4.1.2`–`v4.1.4` 提示词/文档迭代 → `v4.1.5` `f48dea8` 纯 2D 动漫贴纸风定稿 → `v4.1.6` 详情页轮播与全屏 Lightbox + 面历自动跟随首页封面 + 帮我认面修复）
+- **协议 / 应用版本**：`protocolVersion: "4.1"` / `appVersion: "4.1.6"`
 - **线上状态**：**已上线生产**（`https://noodle.whmjack.cc.cd`，Worker Version ID `ec9c3dc1-40aa-445b-9639-385efcd333e5`）；`IMAGE_API_KEY` 已通过 Worker Secret 配置，`/api/health` 返回 `coverImage: true, coverImageHost: "xuseny.online"`。
 - **远端 D1 备份与迁移**：
   - 备份：`../men-note-backups/men-note-d1-2026-12-19_040528.sql`（2.1M）
@@ -41,7 +41,12 @@
   - `AuthImage` 新增 `onMediaError` 回调（以 ref 持有避免重复请求），插画缺失或加载失败时自动按 `coverArt -> photos[0] -> 无图样式` 逐级回退；
   - 点开详情页仍按原序展示完整实拍 `photos[]`。
 - **`src/components/EntryDetailView.tsx`**：
+  - `v4.1.6` 升级为「已采用插画封面 + 实拍原图」多图轮播（不改写 `photos[]`，插画标「插画封面」且不叠加胶片滤镜，支持左右按钮/触控滑动/缩略图切换），并新增**点击全屏 Lightbox 预览**（支持全屏切图、ESC/键盘方向键与点击背景关闭）；
   - 顺带优化示例手账提示条换行，避免 `"份"` 单字孤立换行。
+- **`src/components/NoodleCalendarView.tsx` & `src/utils/timeJournal.ts`**：
+  - `v4.1.6` 新增 `resolveEntryHomeCover`，面历日格缩略图与当日手账列表缩略图均自动跟随首页封面选择（采用动漫插画即展示动漫图、无胶片滤镜；恢复实拍自动切回）。
+- **`worker/src/ai/vision.ts` & `server/src/v36.ts` & `src/components/VisionPhotoSheet.tsx`**（`v4.1.6` 纳入）：
+  - 修复「帮我认面」线上 502（补齐 `reasoning: { effort: 'low' }`、`max_tokens: 900`、18s 超时、失败退额与 `@cf/meta/llama-4-scout-17b-16e-instruct` 兜底）及编辑云端已同步手账时预览 401 问题。
 - **数据同步与备份**：
   - `src/types/noodle.ts`、`src/services/sync.ts`、`src/utils/backup.ts`、`src/utils/image.ts`、`src/services/api.ts` 新增私密字段 `coverArt`、`coverArtSource`、`coverMode: 'photo' | 'illustration'`，不占用 4 张实拍名额，不流入公开评价、面历、报告或海报；
   - Sync v2 自动将内联 `coverArt` 私有上传至 `/api/uploads` 并在照片替换后重映射 `coverArtSource`；ZIP 备份独立打包与恢复 `coverArt`。

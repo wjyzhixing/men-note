@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   Check,
@@ -10,11 +11,13 @@ import {
   Home,
   Lock,
   MapPin,
+  Maximize2,
   Navigation,
   Share2,
   Sparkles,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {
   CATEGORY_MAP,
@@ -61,8 +64,67 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
   onOpenShopArchive,
 }) => {
   const [activePhoto, setActivePhoto] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [coverArtFailed, setCoverArtFailed] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setActivePhoto(0);
+    setLightboxOpen(false);
+    setCoverArtFailed(false);
+    setConfirmDelete(false);
+  }, [entry?.id, entry?.coverArt]);
+
+  const galleryItems = useMemo(() => {
+    if (!entry) return [];
+    const items: Array<{ key: string; src: string; isIllustration: boolean; label: string }> = [];
+    if (entry.coverMode === 'illustration' && entry.coverArt && !coverArtFailed) {
+      items.push({
+        key: `cover-${entry.coverArt.slice(0, 24)}`,
+        src: entry.coverArt,
+        isIllustration: true,
+        label: '插画封面',
+      });
+    }
+    entry.photos.forEach((photo, idx) => {
+      items.push({
+        key: `photo-${idx}-${photo.slice(0, 20)}`,
+        src: photo,
+        isIllustration: false,
+        label: entry.photos.length > 1 ? `实拍 ${idx + 1}` : '实拍原图',
+      });
+    });
+    return items;
+  }, [entry, coverArtFailed]);
+
+  const safePhotoIdx = Math.min(activePhoto, Math.max(0, galleryItems.length - 1));
+  const currentMedia = galleryItems[safePhotoIdx] ?? null;
+
+  const stepGallery = (delta: number) => {
+    if (galleryItems.length <= 1) return;
+    setActivePhoto((prev) => (prev + delta + galleryItems.length) % galleryItems.length);
+  };
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setLightboxOpen(false);
+      } else if (ev.key === 'ArrowLeft') {
+        setActivePhoto((prev) =>
+          galleryItems.length > 1 ? (prev - 1 + galleryItems.length) % galleryItems.length : prev
+        );
+      } else if (ev.key === 'ArrowRight') {
+        setActivePhoto((prev) =>
+          galleryItems.length > 1 ? (prev + 1) % galleryItems.length : prev
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxOpen, galleryItems.length]);
 
   if (!entry) return null;
 
@@ -70,7 +132,19 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
   const revisit = REVISIT_META[entry.revisit];
   const weatherLabel = WEATHER_OPTIONS.find((w) => w.id === entry.weather)?.label;
   const companionLabel = COMPANION_OPTIONS.find((c) => c.id === entry.companion)?.label;
-  const safePhotoIdx = Math.min(activePhoto, Math.max(0, entry.photos.length - 1));
+
+  const handleSwipeStart = (e: React.TouchEvent) => {
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+  };
+  const handleSwipeEnd = (e: React.TouchEvent) => {
+    if (touchStartXRef.current === null || galleryItems.length <= 1) return;
+    const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+    const dx = endX - touchStartXRef.current;
+    touchStartXRef.current = null;
+    if (Math.abs(dx) >= 36) {
+      stepGallery(dx < 0 ? 1 : -1);
+    }
+  };
 
   return (
     <div
@@ -171,32 +245,104 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
             <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-10 h-4 w-20 -rotate-2 washi-tape rounded-[2px]" />
 
             <div className="paper-card rounded-[24px] p-4 space-y-4">
-              {/* Photo Carousel */}
-              {entry.photos.length > 0 && (
+              {/* Photo & Illustration Carousel (tap for fullscreen lightbox) */}
+              {currentMedia && (
                 <div>
-                  <div className="relative aspect-[4/3] w-full rounded-[16px] overflow-hidden bg-[#F5EFE5] border border-[#EAE0D2]">
-                    <AuthImage
-                      src={entry.photos[safePhotoIdx]}
-                      alt={entry.noodleName}
-                      className={`w-full h-full object-cover ${
-                        entry.useFilmFilter ? 'film-filter' : ''
-                      }`}
-                    />
-                  </div>
-                  {entry.photos.length > 1 && (
-                    <div className="mt-2.5 flex items-center justify-center gap-2">
-                      {entry.photos.map((photo, idx) => (
+                  <div
+                    className="relative aspect-[4/3] w-full rounded-[16px] overflow-hidden bg-[#F5EFE5] border border-[#EAE0D2]"
+                    onTouchStart={handleSwipeStart}
+                    onTouchEnd={handleSwipeEnd}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(true)}
+                      aria-label={`全屏查看${currentMedia.label}`}
+                      className="block w-full h-full cursor-zoom-in"
+                    >
+                      <AuthImage
+                        src={currentMedia.src}
+                        alt={`${entry.noodleName} · ${currentMedia.label}`}
+                        className={`w-full h-full object-cover ${
+                          !currentMedia.isIllustration && entry.useFilmFilter ? 'film-filter' : ''
+                        }`}
+                        onMediaError={
+                          currentMedia.isIllustration ? () => setCoverArtFailed(true) : undefined
+                        }
+                      />
+                    </button>
+
+                    {/* Top-left media type + index badge */}
+                    <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-full bg-[#3B2F2A]/68 text-[#FFFDF9] px-2.5 py-0.5 text-[10.5px] font-medium backdrop-blur-sm">
+                      {currentMedia.label}
+                      {galleryItems.length > 1 ? ` · ${safePhotoIdx + 1} / ${galleryItems.length}` : ''}
+                    </span>
+
+                    {/* Bottom-right fullscreen hint */}
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(true)}
+                      aria-label="全屏查看大图"
+                      className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#3B2F2A]/68 text-[#FFFDF9] px-2.5 py-1 text-[10.5px] font-medium backdrop-blur-sm active:scale-95"
+                    >
+                      <Maximize2 size={11} />
+                      <span>全屏</span>
+                    </button>
+
+                    {/* Prev / Next arrows for multi-item carousel */}
+                    {galleryItems.length > 1 && (
+                      <>
                         <button
-                          key={`${idx}-${photo.slice(0, 20)}`}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            stepGallery(-1);
+                          }}
+                          aria-label="上一张"
+                          className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#3B2F2A]/55 text-[#FFFDF9] backdrop-blur-sm flex items-center justify-center active:scale-95"
+                        >
+                          <ChevronLeft size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            stepGallery(1);
+                          }}
+                          aria-label="下一张"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#3B2F2A]/55 text-[#FFFDF9] backdrop-blur-sm flex items-center justify-center active:scale-95"
+                        >
+                          <ChevronRight size={16} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {galleryItems.length > 1 && (
+                    <div className="mt-2.5 flex items-center justify-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+                      {galleryItems.map((item, idx) => (
+                        <button
+                          key={item.key}
                           type="button"
                           onClick={() => setActivePhoto(idx)}
-                          className={`w-11 h-11 rounded-lg overflow-hidden border-2 transition-all ${
+                          aria-label={`切换到${item.label}`}
+                          className={`relative w-12 h-12 shrink-0 rounded-lg overflow-hidden border-2 transition-all ${
                             idx === safePhotoIdx
                               ? 'border-[#E47D55] scale-105'
                               : 'border-transparent opacity-65'
                           }`}
                         >
-                          <AuthImage src={photo} alt="" className="w-full h-full object-cover" />
+                          <AuthImage
+                            src={item.src}
+                            alt={item.label}
+                            className={`w-full h-full object-cover ${
+                              !item.isIllustration && entry.useFilmFilter ? 'film-filter' : ''
+                            }`}
+                          />
+                          {item.isIllustration && (
+                            <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-[#E47D55]/90 text-[9px] font-bold text-white text-center leading-tight py-[1px]">
+                              插画
+                            </span>
+                          )}
                         </button>
                       ))}
                     </div>
@@ -495,6 +641,111 @@ export const EntryDetailView: React.FC<EntryDetailViewProps> = ({
           </button>
         </footer>
       </div>
+
+      {/* Fullscreen Lightbox Viewer (portaled to body at z-[90] so toasts never overlap) */}
+      {lightboxOpen &&
+        currentMedia &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[90] bg-black/92 backdrop-blur-sm flex flex-col"
+            role="dialog"
+            aria-modal="true"
+            aria-label="图片全屏预览"
+            onClick={() => setLightboxOpen(false)}
+            onTouchStart={handleSwipeStart}
+            onTouchEnd={handleSwipeEnd}
+          >
+          <div
+            className="shrink-0 flex items-center justify-between px-4 py-3 text-[#FFFDF9] safe-top"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-xs font-medium bg-white/12 rounded-full px-3 py-1">
+              {currentMedia.label}
+              {galleryItems.length > 1 ? ` · ${safePhotoIdx + 1} / ${galleryItems.length}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              aria-label="关闭全屏预览"
+              className="w-9 h-9 rounded-full bg-white/15 text-white flex items-center justify-center active:scale-95"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="relative flex-1 min-h-0 flex items-center justify-center px-3 py-2">
+            <div
+              className="max-w-full max-h-full flex items-center justify-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <AuthImage
+                src={currentMedia.src}
+                alt={`${entry.noodleName} · ${currentMedia.label}`}
+                className={`max-w-[94vw] max-h-[76dvh] object-contain rounded-lg select-none ${
+                  !currentMedia.isIllustration && entry.useFilmFilter ? 'film-filter' : ''
+                }`}
+              />
+            </div>
+
+            {galleryItems.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stepGallery(-1);
+                  }}
+                  aria-label="全屏上一张"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/18 text-white flex items-center justify-center active:scale-95"
+                >
+                  <ChevronLeft size={20} />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stepGallery(1);
+                  }}
+                  aria-label="全屏下一张"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/18 text-white flex items-center justify-center active:scale-95"
+                >
+                  <ChevronRight size={20} />
+                </button>
+              </>
+            )}
+          </div>
+
+          {galleryItems.length > 1 && (
+            <div
+              className="shrink-0 flex items-center justify-center gap-2 px-4 pb-6 pt-2 safe-bottom"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {galleryItems.map((item, idx) => (
+                <button
+                  key={`lb-${item.key}`}
+                  type="button"
+                  onClick={() => setActivePhoto(idx)}
+                  aria-label={`全屏切换到${item.label}`}
+                  className={`relative w-12 h-12 shrink-0 rounded-lg overflow-hidden border-2 transition-all ${
+                    idx === safePhotoIdx
+                      ? 'border-[#E47D55] scale-105'
+                      : 'border-white/25 opacity-60'
+                  }`}
+                >
+                  <AuthImage src={item.src} alt={item.label} className="w-full h-full object-cover" />
+                  {item.isIllustration && (
+                    <span className="pointer-events-none absolute bottom-0 inset-x-0 bg-[#E47D55]/90 text-[9px] font-bold text-white text-center leading-tight py-[1px]">
+                      插画
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

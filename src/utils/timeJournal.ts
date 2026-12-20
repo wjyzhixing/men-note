@@ -260,11 +260,24 @@ export interface CalendarDayCell {
   /** Entries displayed for this day (sorted ascending by explicit meal time) */
   entries: NoodleEntry[];
   count: number;
-  /** Latest entry in this day that has at least 1 photo */
+  /** Latest entry in this day that has a home cover (illustration or photo) */
   coverEntry: NoodleEntry | null;
   coverPhoto: string | null;
+  coverIsIllustration: boolean;
   /** Latest entry overall in this day (for fallback category icon) */
   latestEntry: NoodleEntry | null;
+}
+
+export function resolveEntryHomeCover(
+  entry: Pick<NoodleEntry, 'coverArt' | 'coverMode' | 'photos'>
+): { src: string; isIllustration: boolean } | null {
+  if (entry.coverMode === 'illustration' && entry.coverArt) {
+    return { src: entry.coverArt, isIllustration: true };
+  }
+  if (entry.photos.length > 0 && entry.photos[0]) {
+    return { src: entry.photos[0], isIllustration: false };
+  }
+  return null;
 }
 
 export interface CalendarMonthModel {
@@ -373,7 +386,8 @@ export function buildCalendarMonth(options: {
     const rawDay = byDate.get(date) ?? [];
     const listSorted = [...rawDay].sort(compareDayEntriesForList);
     const latestSorted = [...rawDay].sort(compareEntriesLatestFirst);
-    const coverEntry = latestSorted.find((e) => e.photos.length > 0 && Boolean(e.photos[0])) ?? null;
+    const coverEntry = latestSorted.find((e) => Boolean(resolveEntryHomeCover(e))) ?? null;
+    const resolvedCover = coverEntry ? resolveEntryHomeCover(coverEntry) : null;
 
     cells.push({
       date,
@@ -387,7 +401,8 @@ export function buildCalendarMonth(options: {
       entries: listSorted,
       count: listSorted.length,
       coverEntry,
-      coverPhoto: coverEntry?.photos[0] ?? null,
+      coverPhoto: resolvedCover?.src ?? null,
+      coverIsIllustration: Boolean(resolvedCover?.isIllustration),
       latestEntry: latestSorted[0] ?? null,
     });
   }

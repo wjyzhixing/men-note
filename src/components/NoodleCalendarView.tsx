@@ -22,6 +22,7 @@ import {
   getDisplayShopLabel,
   getLocalTodayStr,
   parseYearMonth,
+  resolveEntryHomeCover,
   shiftYearMonth,
   WEEKDAY_LABELS_MON_FIRST,
 } from '../utils/timeJournal';
@@ -102,6 +103,7 @@ export const NoodleCalendarView: React.FC<NoodleCalendarViewProps> = ({
       count: 0,
       coverEntry: null,
       coverPhoto: null,
+      coverIsIllustration: false,
       latestEntry: null,
     };
   }, [model.cells, model.yearMonth, parsedYm.month, parsedYm.year, selectedDate, todayStr]);
@@ -346,7 +348,7 @@ export const NoodleCalendarView: React.FC<NoodleCalendarViewProps> = ({
                       alt={cell.coverEntry?.noodleName ?? ''}
                       fallbackText="缺图"
                       className={`absolute inset-0 w-full h-full object-cover !text-[8.5px] leading-none ${
-                        cell.coverEntry?.useFilmFilter ? 'film-filter' : ''
+                        !cell.coverIsIllustration && cell.coverEntry?.useFilmFilter ? 'film-filter' : ''
                       }`}
                     />
                     <div
@@ -470,6 +472,7 @@ export const NoodleCalendarView: React.FC<NoodleCalendarViewProps> = ({
             {selectedCell.entries.map((entry) => {
               const cat = CATEGORY_MAP[entry.category];
               const shopLabel = getDisplayShopLabel(entry);
+              const homeCover = resolveEntryHomeCover(entry);
               return (
                 <button
                   key={entry.id}
@@ -478,13 +481,13 @@ export const NoodleCalendarView: React.FC<NoodleCalendarViewProps> = ({
                   className="w-full rounded-2xl bg-[#FAF6F0] border border-[#EAE0D2] p-2.5 flex items-center gap-3 text-left active:scale-[0.985] transition-transform"
                 >
                   <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#F2EAE0] shrink-0 flex items-center justify-center border border-[#E6DAC9]">
-                    {entry.photos[0] ? (
+                    {homeCover ? (
                       <AuthImage
-                        src={entry.photos[0]}
+                        src={homeCover.src}
                         alt={entry.noodleName}
                         fallbackText="缺图"
                         className={`w-full h-full object-cover !text-[9.5px] ${
-                          entry.useFilmFilter ? 'film-filter' : ''
+                          !homeCover.isIllustration && entry.useFilmFilter ? 'film-filter' : ''
                         }`}
                       />
                     ) : (

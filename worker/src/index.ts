@@ -97,7 +97,7 @@ app.get('/api/health', (c) => {
     ok: true,
     service: 'men-note-worker',
     protocolVersion: '4.1',
-    appVersion: '4.1.0',
+    appVersion: '4.1.6',
     capabilities: {
       syncV2: true,
       contributions: true,

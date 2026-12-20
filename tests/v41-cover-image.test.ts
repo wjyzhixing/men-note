@@ -23,6 +23,7 @@ import {
 } from '../server/src/v34';
 import type { NoodleEntry } from '../src/types/noodle';
 import { buildFullZipBackup, parseZipBackupBytes } from '../src/utils/backup';
+import { buildCalendarMonth, resolveEntryHomeCover } from '../src/utils/timeJournal';
 
 function makePngBuffer(width: number, height: number): Buffer {
   const buf = Buffer.alloc(32);
@@ -563,5 +564,58 @@ describe('v4.1 F9 ZIP backup round-trip', () => {
     expect(restored.coverArt).toBe(coverData);
     expect(restored.coverArtSource).toBe(photoData);
     expect(restored.coverMode).toBe('illustration');
+  });
+});
+
+describe('v4.1.6 Calendar thumbnail follows adopted home cover', () => {
+  it('uses adopted illustration in buildCalendarMonth when coverMode=illustration and falls back to photo when coverMode=photo', () => {
+    const baseEntry: NoodleEntry = {
+      id: 'cal-v416-1',
+      noodleName: '卤肉老卤面',
+      shopName: '东久创新中心',
+      isHomemade: false,
+      category: 'chinese',
+      overallScore: 4.5,
+      revisit: 'must',
+      tags: [],
+      eatenAt: '2026-12-19',
+      note: '',
+      photos: ['/api/uploads/real-1.jpg'],
+      coverArt: '/api/uploads/anime-cover-1.png',
+      coverArtSource: '/api/uploads/real-1.jpg',
+      coverMode: 'illustration',
+      useFilmFilter: true,
+      createdAt: 1734566400000,
+      updatedAt: 1734566400000,
+    };
+
+    expect(resolveEntryHomeCover(baseEntry)).toEqual({
+      src: '/api/uploads/anime-cover-1.png',
+      isIllustration: true,
+    });
+
+    const calIllustrated = buildCalendarMonth({
+      allEntries: [baseEntry],
+      yearMonth: '2026-12',
+      todayStr: '2026-12-19',
+    });
+    const cell1 = calIllustrated.cells.find((c) => c.date === '2026-12-19');
+    expect(cell1?.coverPhoto).toBe('/api/uploads/anime-cover-1.png');
+    expect(cell1?.coverIsIllustration).toBe(true);
+
+    const photoModeEntry: NoodleEntry = { ...baseEntry, coverMode: 'photo' };
+    expect(resolveEntryHomeCover(photoModeEntry)).toEqual({
+      src: '/api/uploads/real-1.jpg',
+      isIllustration: false,
+    });
+
+    const calPhoto = buildCalendarMonth({
+      allEntries: [photoModeEntry],
+      yearMonth: '2026-12',
+      todayStr: '2026-12-19',
+    });
+    const cell2 = calPhoto.cells.find((c) => c.date === '2026-12-19');
+    expect(cell2?.coverPhoto).toBe('/api/uploads/real-1.jpg');
+    expect(cell2?.coverIsIllustration).toBe(false);
   });
 });

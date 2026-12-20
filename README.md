@@ -2,7 +2,7 @@
 
 <img src="public/favicon.svg" width="96" height="96" alt="麺と私 · 吃面手账 Logo" />
 
-# 麺と私 · 吃面手账（MenNote · v4.1.5）
+# 麺と私 · 吃面手账（MenNote · v4.1.6）
 
 **把热气腾腾的每一碗，写进生活里。**
 
@@ -10,7 +10,7 @@
 一款温柔可爱的日系手账风 iOS PWA 个人面食打分与探店记录本，集 **画一碗面首页插画封面（F9 · 图生图） · 我的面食世界（口味画像与忌口 · 面友约饭与免登录限时投票 · 城市吃面护照） · 时光手账（吃面面历 / 月报 / 年报 / 隐私优先本地海报） · 30 秒手动快记与单图授权 AI 拍照识面 · 我的吃面足迹地图与手绘示意海报 · 保留收藏理由的智能想吃清单 · 老店复吃档案 · 默认私密手账与多账号隔离 · Sync v2 冲突保护 · 完整离线 ZIP 归档 · 站内路线与 AI 严格条件选面** 于一体。
 
 <p>
-  <img src="https://img.shields.io/badge/Version-v4.1.5-E47D55?style=flat-square" alt="Version v4.1.5" />
+  <img src="https://img.shields.io/badge/Version-v4.1.6-E47D55?style=flat-square" alt="Version v4.1.6" />
   <img src="https://img.shields.io/badge/React-19%20%2B%20TS-3B2F2A?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/v4.1-F9%20Cover%20Art%20%2B%20Meetup%20Fix-4E7552?style=flat-square" alt="v4.1 F9 Cover Art + Meetup Fix" />
   <img src="https://img.shields.io/badge/Privacy-Default%20Private%20%2B%20Sync%20v2-C65B32?style=flat-square" alt="Privacy + Sync v2" />
@@ -193,7 +193,7 @@
 
 ---
 
-## ✨ 核心特性（v1.0 → v4.1.5 演进全览）
+## ✨ 核心特性（v1.0 → v4.1.6 演进全览）
 
 | 模块 | 版本 | 亮点细节 |
 | :--- | :--- | :--- |
@@ -387,7 +387,7 @@ men-note/
 │   └── upgrade-cloudflare.sh          # Cloudflare 本地一键安全升级脚本（质检→备份→迁移→部署→线上抽检）
 ├── docs/
 │   ├── PRD.md                         # 产品需求文档总览与变更记录（v1.0–v4.1）
-│   ├── CHANGELOG.md                   # 全版本 Tag 变更日志（v1.0.0–v4.1.5）
+│   ├── CHANGELOG.md                   # 全版本 Tag 变更日志（v1.0.0–v4.1.6）
 │   ├── PRD-v3.4-v4.0.md               # v3.4–v4.0 完整产品规格说明书
 │   ├── RELEASE_v3.4.md                # v3.4.0 可靠与安心全栈升级发布说明
 │   ├── RELEASE_v3.5.md                # v3.5.0 发布、迁移与双云部署操作手册
@@ -395,7 +395,7 @@ men-note/
 │   ├── RELEASE_v3.6.1.md              # v3.6.1 版本检测与安全清缓存刷新说明
 │   ├── RELEASE_v3.7.md                # v3.7.0 发布与 AC20/AC21 验收手册（零数据库迁移）
 │   ├── RELEASE_v4.0.md                # v4.0.0 发布、0006 迁移与 AC22–AC24 验收手册
-│   ├── RELEASE_v4.1.md                # v4.1.0–4.1.5 发布、0007 迁移与 F9 实拍验收手册
+│   ├── RELEASE_v4.1.md                # v4.1.0–4.1.6 发布、0007 迁移与 F9 实拍验收手册
 │   ├── AI_RECOMMEND_DESIGN.md         # v3.0 AI 选面 Workflow + Tools 架构设计文档
 │   ├── DB_OPS.md                      # D1 & Sealos SQLite 查询、重置密码与迁移运维手册
 │   ├── MenNote-README.pdf             # 精美排版 PDF 版项目说明书（v4.1.5 · 3 页精编）
@@ -464,8 +464,8 @@ pnpm run backup:d1
 ```
 
 ### 3. 文档导航
-- **全版本 Tag 更新日志（v1.0.0–v4.1.5）**：[docs/CHANGELOG.md](docs/CHANGELOG.md)
-- **v4.1.0–4.1.5 发布、F9 实拍验收与约饭修复说明**：[docs/RELEASE_v4.1.md](docs/RELEASE_v4.1.md)
+- **全版本 Tag 更新日志（v1.0.0–v4.1.6）**：[docs/CHANGELOG.md](docs/CHANGELOG.md)
+- **v4.1.0–4.1.6 发布、F9 实拍验收与约饭修复说明**：[docs/RELEASE_v4.1.md](docs/RELEASE_v4.1.md)
 - **v4.0.0 发布与迁移验收手册（Runbook）**：[docs/RELEASE_v4.0.md](docs/RELEASE_v4.0.md)
 - **v3.7.0 发布与验收手册（Runbook）**：[docs/RELEASE_v3.7.md](docs/RELEASE_v3.7.md)
 - **v3.6.1 版本检测与安全刷新说明**：[docs/RELEASE_v3.6.1.md](docs/RELEASE_v3.6.1.md)
