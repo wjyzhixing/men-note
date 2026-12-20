@@ -323,6 +323,10 @@ export async function handleVisionRecognizeNode(
     };
   }
   nodeVisionQuotaMap.set(callerKey, { day, count: prev && prev.day === day ? prev.count + 1 : 1 });
+  const refundNodeQuota = () => {
+    const cur = nodeVisionQuotaMap.get(callerKey);
+    if (cur && cur.count > 0) cur.count -= 1;
+  };
 
   nodeVisionInFlight.add(callerKey);
   try {
@@ -339,7 +343,8 @@ export async function handleVisionRecognizeNode(
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 420,
+        max_tokens: 900,
+        reasoning: { effort: 'low' },
         messages: [
           {
             role: 'system',
@@ -355,10 +360,11 @@ export async function handleVisionRecognizeNode(
           },
         ],
       }),
-      signal: AbortSignal.timeout(14_000),
+      signal: AbortSignal.timeout(18_000),
     });
 
     if (!res.ok) {
+      refundNodeQuota();
       return {
         status: 502,
         body: {
@@ -369,9 +375,25 @@ export async function handleVisionRecognizeNode(
       };
     }
 
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }> };
-    const parsed = extractJsonNode<Record<string, unknown>>(data.choices?.[0]?.message?.content || '');
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+    const rawContent = data.choices?.[0]?.message?.content;
+    const contentText =
+      typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((p) =>
+                typeof p === 'string'
+                  ? p
+                  : p && typeof p === 'object' && 'text' in p && typeof (p as { text?: unknown }).text === 'string'
+                    ? (p as { text: string }).text
+                    : ''
+              )
+              .join('\n')
+          : '';
+    const parsed = extractJsonNode<Record<string, unknown>>(contentText);
     if (!parsed) {
+      refundNodeQuota();
       return {
         status: 502,
         body: {
@@ -387,6 +409,7 @@ export async function handleVisionRecognizeNode(
       body: normalizeVisionResultNode(parsed, requestId, model),
     };
   } catch (err) {
+    refundNodeQuota();
     const isTimeout =
       err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     return {

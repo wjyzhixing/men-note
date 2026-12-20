@@ -64,9 +64,9 @@ export interface NotePolishResult {
 }
 
 export const MAX_VISION_IMAGE_BYTES = Math.floor(2.5 * 1024 * 1024);
-const DEFAULT_WORKERS_AI_VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+const DEFAULT_WORKERS_AI_VISION_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 const DEFAULT_WORKERS_AI_TEXT_MODEL = '@cf/qwen/qwen3-30b-a3b-fp8';
-const VISION_UPSTREAM_TIMEOUT_MS = 14_000;
+const VISION_UPSTREAM_TIMEOUT_MS = 18_000;
 const POLISH_UPSTREAM_TIMEOUT_MS = 10_000;
 
 const VALID_CATEGORIES = new Set<VisionCategory>([
@@ -356,6 +356,29 @@ function checkVisionDailyQuota(key: string, maxPerDay: number): boolean {
   return true;
 }
 
+function refundVisionDailyQuota(key: string): void {
+  const existing = visionDailyQuotaMap.get(key);
+  if (existing && existing.count > 0) {
+    existing.count -= 1;
+  }
+}
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && 'text' in part && typeof (part as { text?: unknown }).text === 'string') {
+          return (part as { text: string }).text;
+        }
+        return '';
+      })
+      .join('\n');
+  }
+  return '';
+}
+
 async function withTimeout<T>(work: Promise<T>, timeoutMs: number, onTimeout?: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -403,7 +426,8 @@ async function callOpenAiCompatVision(
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 420,
+        max_tokens: 900,
+        reasoning: { effort: 'low' },
         messages: [
           { role: 'system', content: VISION_SYSTEM_PROMPT },
           {
@@ -421,9 +445,9 @@ async function callOpenAiCompatVision(
       throw new Error(`UPSTREAM_HTTP_${res.status}`);
     }
     const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
+      choices?: Array<{ message?: { content?: unknown } }>;
     };
-    const content = json.choices?.[0]?.message?.content;
+    const content = extractMessageText(json.choices?.[0]?.message?.content);
     return content ? extractJsonObject<Record<string, unknown>>(content) : null;
   })();
 
@@ -447,16 +471,19 @@ async function callWorkersAiVision(
         },
       ],
       temperature: 0.2,
-      max_tokens: 420,
+      max_tokens: 600,
     })) as {
-      response?: string;
-      choices?: Array<{ message?: { content?: string } }>;
+      response?: unknown;
+      choices?: Array<{ message?: { content?: unknown } }>;
     };
+    if (res?.response && typeof res.response === 'object' && !Array.isArray(res.response)) {
+      return res.response as Record<string, unknown>;
+    }
     const text =
       (typeof res?.response === 'string' ? res.response : null) ??
-      res?.choices?.[0]?.message?.content ??
+      extractMessageText(res?.choices?.[0]?.message?.content) ??
       (typeof res === 'string' ? res : '');
-    return extractJsonObject<Record<string, unknown>>(text);
+    return text ? extractJsonObject<Record<string, unknown>>(text) : null;
   })();
 
   return withTimeout(work, VISION_UPSTREAM_TIMEOUT_MS);
@@ -542,8 +569,11 @@ export async function handleVisionRecognize(
             body: normalizeVisionResult(parsed, requestId, 'primary_vision', primaryModel),
           };
         }
+        console.warn('[vision]', JSON.stringify({ requestId, stage: 'primary_parse_empty', model: primaryModel }));
       } catch (err) {
-        if (err instanceof Error && err.message === 'VISION_TIMEOUT') {
+        const msg = err instanceof Error ? err.message : 'unknown';
+        console.warn('[vision]', JSON.stringify({ requestId, stage: 'primary_error', model: primaryModel, msg: msg.slice(0, 80) }));
+        if (msg === 'VISION_TIMEOUT') {
           sawTimeout = true;
         }
       }
@@ -563,13 +593,17 @@ export async function handleVisionRecognize(
             ),
           };
         }
+        console.warn('[vision]', JSON.stringify({ requestId, stage: 'workers_ai_parse_empty' }));
       } catch (err) {
-        if (err instanceof Error && err.message === 'VISION_TIMEOUT') {
+        const msg = err instanceof Error ? err.message : 'unknown';
+        console.warn('[vision]', JSON.stringify({ requestId, stage: 'workers_ai_error', msg: msg.slice(0, 80) }));
+        if (msg === 'VISION_TIMEOUT') {
           sawTimeout = true;
         }
       }
     }
 
+    refundVisionDailyQuota(callerKey);
     return {
       status: sawTimeout ? 504 : 502,
       body: {

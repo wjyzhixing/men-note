@@ -18,11 +18,13 @@ import {
   type VisionRecognizeResult,
 } from '../types/noodle';
 import { ApiError, apiVisionRecognize } from '../services/api';
+import { isProtectedUploadUrl, resolveAuthorizedMediaUrl } from '../utils/authMedia';
 import {
   prepareSanitizedVisionCopy,
   type NormalizedCropRect,
   type SanitizedVisionCopy,
 } from '../utils/image';
+import { AuthImage } from './AuthImage';
 
 type CropPresetId = 'full' | 'center' | 'top' | 'bottom';
 
@@ -226,7 +228,17 @@ export const VisionPhotoSheet: React.FC<VisionPhotoSheetProps> = ({
     let cancelled = false;
     setPreparingPreview(true);
     setPreviewError(null);
-    prepareSanitizedVisionCopy(activePhotoSrc, activeCropRect, 1200)
+    (async () => {
+      let readableSrc = activePhotoSrc;
+      if (isProtectedUploadUrl(activePhotoSrc)) {
+        const resolved = await resolveAuthorizedMediaUrl(activePhotoSrc);
+        if (!resolved) {
+          throw new Error('无法读取这张云端照片，请确认登录后重试');
+        }
+        readableSrc = resolved;
+      }
+      return prepareSanitizedVisionCopy(readableSrc, activeCropRect, 1200);
+    })()
       .then((copy) => {
         if (!cancelled) {
           setSanitized(copy);
@@ -515,7 +527,7 @@ export const VisionPhotoSheet: React.FC<VisionPhotoSheetProps> = ({
                               : 'border-[#EAE0D2] opacity-75'
                           }`}
                         >
-                          <img src={src} alt={`照片 ${idx + 1}`} className="w-full h-full object-cover" />
+                          <AuthImage src={src} alt={`照片 ${idx + 1}`} className="w-full h-full object-cover" />
                           <span
                             className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
                               active ? 'bg-[#E47D55] text-white' : 'bg-black/55 text-white'

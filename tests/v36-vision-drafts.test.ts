@@ -178,6 +178,100 @@ describe('v3.6 F4 Vision API validation, normalization, quota & concurrency (Wor
     expect(nodeDisabled.status).toBe(503);
   });
 
+  it('sends reasoning.effort=low + max_tokens>=800, handles array/object responses, and refunds quota on failure', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      capturedBodies.push(parsedBody);
+      if (capturedBodies.length === 1) {
+        return new Response('upstream error', { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: [
+                  {
+                    type: 'text',
+                    text: JSON.stringify({
+                      status: 'ok',
+                      suggestedNoodleName: '卤肉老卤面',
+                      category: 'chinese',
+                      visibleToppings: ['卤肉', '青菜', '葱花'],
+                      evidence: '碗中有卤肉块与青菜',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const env = {
+        AI_BASE_URL: 'https://mock-vision.invalid/v1',
+        AI_API_KEY: 'k-test',
+        AI_MODEL: 'deepseek-v4.1-flash',
+      } as unknown as WorkerBindings;
+
+      // 1st call fails -> quota (limit=1) MUST be refunded so 2nd call succeeds!
+      const failRes = await handleVisionRecognize(
+        env,
+        'u:refund',
+        true,
+        { imageDataUrl: VALID_JPEG_DATA_URL, requestId: 'r-fail' },
+        { dailyLimitOverride: 1 }
+      );
+      expect(failRes.status).toBe(502);
+
+      const okRes = await handleVisionRecognize(
+        env,
+        'u:refund',
+        true,
+        { imageDataUrl: VALID_JPEG_DATA_URL, requestId: 'r-ok' },
+        { dailyLimitOverride: 1 }
+      );
+      expect(okRes.status).toBe(200);
+      if ('suggestedNoodleName' in okRes.body) {
+        expect(okRes.body.suggestedNoodleName).toBe('卤肉老卤面');
+        expect(okRes.body.category).toBe('chinese');
+      }
+
+      expect(capturedBodies[1].reasoning).toEqual({ effort: 'low' });
+      expect(Number(capturedBodies[1].max_tokens)).toBeGreaterThanOrEqual(800);
+
+      // Workers AI pre-parsed object response fallback
+      const objEnv = {
+        AI: {
+          run: vi.fn(async () => ({
+            response: {
+              status: 'ok',
+              suggestedNoodleName: '豚骨拉面',
+              category: 'ramen',
+              visibleToppings: ['叉烧'],
+              evidence: '白汤拉面',
+            },
+          })),
+        },
+      } as unknown as WorkerBindings;
+      const objRes = await handleVisionRecognize(objEnv, 'u:obj', true, {
+        imageDataUrl: VALID_JPEG_DATA_URL,
+        requestId: 'r-obj',
+      });
+      expect(objRes.status).toBe(200);
+      if ('suggestedNoodleName' in objRes.body) {
+        expect(objRes.body.suggestedNoodleName).toBe('豚骨拉面');
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
   it('polishes user note locally without fabricating facts when no external LLM is configured', async () => {
     const emptyEnv = {} as unknown as WorkerBindings;
     const bad = await handleNotePolish(emptyEnv, { text: 'a' });
